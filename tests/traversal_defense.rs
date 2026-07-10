@@ -16,12 +16,8 @@ const SECRET_MARKER: &str = "TOP_SECRET_MARKER_8d3f1a";
 
 fn raw_http_get(port: u16, path: &str) -> (u16, String) {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
-    stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .ok();
-    stream
-        .set_write_timeout(Some(Duration::from_secs(5)))
-        .ok();
+    stream.set_read_timeout(Some(Duration::from_secs(5))).ok();
+    stream.set_write_timeout(Some(Duration::from_secs(5))).ok();
 
     let request = format!(
         "GET {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
@@ -121,11 +117,7 @@ async fn rejects_symlink_escaping_root_by_default() {
     std::fs::write(serve_dir.join("index.html"), "inside").unwrap();
 
     // serve/escape -> outer/secret.txt  (escapes the served root)
-    std::os::unix::fs::symlink(
-        outer.path().join("secret.txt"),
-        serve_dir.join("escape"),
-    )
-    .unwrap();
+    std::os::unix::fs::symlink(outer.path().join("secret.txt"), serve_dir.join("escape")).unwrap();
 
     let server = TestServer::new_with_options(Some(serve_dir.clone()), None)
         .await

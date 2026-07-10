@@ -587,7 +587,7 @@ async fn main() -> std::io::Result<()> {
                 .short('c')
                 .long("config")
                 .value_name("FILE")
-                .help("Path to configuration file (serve.json, now.json, or package.json)"),
+                .help("Path to a configuration file in serve.json format"),
         )
         .arg(
             Arg::new("no-request-logging")

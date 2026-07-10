@@ -51,5 +51,4 @@ impl SslTestHelper {
 
         Ok(client)
     }
-
 }

@@ -193,7 +193,6 @@ impl TestServer {
             server_dir,
         })
     }
-
 }
 
 impl Drop for TestServer {

@@ -1,59 +1,41 @@
 // src/config.rs
-// Configuration system for msaada
+// Configuration: one optional serve.json (or a custom path via --config)
 
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct HeaderEntry {
-    pub key: String,
-    pub value: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Header {
-    pub source: String,
-    pub headers: Vec<HeaderEntry>,
-}
-
+/// Options read from serve.json. Unknown fields are ignored, so configs
+/// written for Vercel's serve keep parsing (their extra features just
+/// don't apply here).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Configuration {
+    /// Directory to serve, relative to the served directory
     #[serde(default)]
     pub public: Option<String>,
 
-    #[serde(default = "default_clean_urls")]
+    /// Serve /about from about.html
+    #[serde(default)]
     pub clean_urls: bool,
 
-    #[serde(default)]
-    pub headers: Vec<Header>,
-
-    #[serde(default = "default_directory_listing")]
-    pub directory_listing: bool,
-
-    #[serde(default)]
-    pub unlisted: Vec<String>,
-
+    /// Add (true) or strip (false) trailing slashes in SPA mode
     #[serde(default)]
     pub trailing_slash: bool,
 
+    /// SPA mode: serve index.html for unknown routes (same as --single)
     #[serde(default)]
     pub render_single: bool,
 
+    /// Follow symbolic links (same as --symlinks)
     #[serde(default)]
     pub symlinks: bool,
 
+    /// Use ETag caching headers (Last-Modified when false)
     #[serde(default = "default_etag")]
     pub etag: bool,
 }
 
-fn default_clean_urls() -> bool {
-    false
-}
-fn default_directory_listing() -> bool {
-    true
-}
 fn default_etag() -> bool {
     true
 }
@@ -62,10 +44,7 @@ impl Default for Configuration {
     fn default() -> Self {
         Configuration {
             public: None,
-            clean_urls: default_clean_urls(),
-            headers: Vec::new(),
-            directory_listing: default_directory_listing(),
-            unlisted: Vec::new(),
+            clean_urls: false,
             trailing_slash: false,
             render_single: false,
             symlinks: false,
@@ -112,131 +91,44 @@ impl ConfigLoader {
         Self { serve_dir }
     }
 
+    /// Load configuration from a custom path (must exist) or from an
+    /// optional serve.json in the served directory. Both are parsed in
+    /// serve.json format.
     pub fn load_configuration(
         &self,
         custom_config_path: Option<&str>,
     ) -> Result<Configuration, ConfigError> {
-        let mut config = Configuration::default();
-
-        // Define the configuration files to check in order of priority
-        let config_files = if let Some(custom_path) = custom_config_path {
-            vec![custom_path.to_string()]
-        } else {
-            vec![
-                "serve.json".to_string(),
-                "now.json".to_string(),
-                "package.json".to_string(),
-            ]
-        };
-
-        // Try to load configuration from the files
-        for file_name in config_files {
-            // If custom config path is provided, use it directly (it may be absolute)
-            // Otherwise, join with serve_dir for relative paths
-            let config_path = if custom_config_path.is_some() {
-                PathBuf::from(&file_name)
-            } else {
-                self.serve_dir.join(&file_name)
-            };
-
-            if !config_path.exists() {
-                if custom_config_path.is_some() {
+        let config_path = match custom_config_path {
+            Some(custom) => {
+                let path = PathBuf::from(custom);
+                if !path.exists() {
                     return Err(ConfigError::FileNotFound(
-                        config_path.to_string_lossy().to_string(),
+                        path.to_string_lossy().to_string(),
                     ));
                 }
-                continue;
+                Some(path)
             }
-
-            let contents = fs::read_to_string(&config_path)?;
-
-            log::info!("Loading configuration from: {}", config_path.display());
-
-            // Extract just the filename for matching (handles both relative and absolute paths)
-            let config_filename = config_path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("");
-
-            match config_filename {
-                "serve.json" => {
-                    config = serde_json::from_str(&contents)
-                        .map_err(|e| ConfigError::ParseError(format!("serve.json: {}", e)))?;
-                    log::info!("Parsed serve.json successfully");
-                }
-                "now.json" => {
-                    #[derive(Deserialize)]
-                    struct NowConfig {
-                        now: Option<NowStatic>,
-                    }
-
-                    #[derive(Deserialize)]
-                    struct NowStatic {
-                        #[serde(rename = "static")]
-                        static_config: Option<Configuration>,
-                    }
-
-                    let now_config: NowConfig = serde_json::from_str(&contents)
-                        .map_err(|e| ConfigError::ParseError(format!("now.json: {}", e)))?;
-
-                    if let Some(now) = now_config.now {
-                        if let Some(static_config) = now.static_config {
-                            config = static_config;
-                        }
-                    }
-
-                    log::warn!(
-                        "The config file `now.json` is deprecated. Please use `serve.json`."
-                    );
-                }
-                "package.json" => {
-                    #[derive(Deserialize)]
-                    struct PackageJson {
-                        #[serde(rename = "static")]
-                        static_config: Option<Configuration>,
-                    }
-
-                    let package_json: PackageJson = serde_json::from_str(&contents)
-                        .map_err(|e| ConfigError::ParseError(format!("package.json: {}", e)))?;
-
-                    if let Some(static_config) = package_json.static_config {
-                        config = static_config;
-                    }
-
-                    log::warn!("The config file `package.json` (static section) is deprecated. Please use `serve.json`.");
-                }
-                _ => {}
+            None => {
+                let path = self.serve_dir.join("serve.json");
+                path.exists().then_some(path)
             }
+        };
 
-            break; // Found and loaded a config file, stop looking
-        }
+        let mut config = match config_path {
+            Some(path) => {
+                let contents = fs::read_to_string(&path)?;
+                log::info!("Loading configuration from: {}", path.display());
+                serde_json::from_str(&contents)
+                    .map_err(|e| ConfigError::ParseError(format!("{}: {}", path.display(), e)))?
+            }
+            None => Configuration::default(),
+        };
 
-        // Resolve the public directory path
+        // Resolve the public directory path relative to the served directory
         if let Some(ref public_dir) = config.public {
             let public_path = if Path::new(public_dir).is_absolute() {
                 PathBuf::from(public_dir)
             } else {
-                // Relative paths are resolved relative to serve_dir
-                self.serve_dir.join(public_dir)
-            };
-
-            // Store the resolved absolute path
-            config.public = Some(public_path.to_string_lossy().to_string());
-        }
-
-        // Validate the configuration
-        self.validate_config(&config)?;
-
-        Ok(config)
-    }
-
-    fn validate_config(&self, config: &Configuration) -> Result<(), ConfigError> {
-        // Validate public directory exists
-        if let Some(ref public_dir) = config.public {
-            let public_path = if Path::new(public_dir).is_absolute() {
-                PathBuf::from(public_dir)
-            } else {
-                // Public directory should be relative to serve_dir, not current_dir
                 self.serve_dir.join(public_dir)
             };
 
@@ -246,9 +138,11 @@ impl ConfigLoader {
                     public_path.display()
                 )));
             }
+
+            config.public = Some(public_path.to_string_lossy().to_string());
         }
 
-        Ok(())
+        Ok(config)
     }
 }
 
@@ -261,10 +155,12 @@ mod tests {
     #[test]
     fn test_default_configuration() {
         let config = Configuration::default();
+        assert!(config.public.is_none());
         assert!(!config.clean_urls);
-        assert!(config.directory_listing);
+        assert!(!config.trailing_slash);
+        assert!(!config.render_single);
+        assert!(!config.symlinks);
         assert!(config.etag);
-        assert_eq!(config.headers.len(), 0);
     }
 
     #[test]
@@ -272,7 +168,6 @@ mod tests {
         let temp_dir = TempDir::new().unwrap();
         let serve_dir = temp_dir.path().to_path_buf();
 
-        // Create the public directory that will be referenced in the config
         let public_dir = serve_dir.join("public");
         fs::create_dir_all(&public_dir).unwrap();
 
@@ -291,27 +186,62 @@ mod tests {
     }
 
     #[test]
-    fn test_load_nonexistent_config() {
+    fn test_load_nonexistent_config_uses_defaults() {
+        let temp_dir = TempDir::new().unwrap();
+        let loader = ConfigLoader::new(temp_dir.path().to_path_buf());
+        let config = loader.load_configuration(None).unwrap();
+
+        assert!(!config.clean_urls);
+        assert!(config.etag);
+    }
+
+    #[test]
+    fn test_now_json_and_package_json_are_ignored() {
         let temp_dir = TempDir::new().unwrap();
         let serve_dir = temp_dir.path().to_path_buf();
+
+        fs::write(
+            serve_dir.join("now.json"),
+            r#"{"now": {"static": {"cleanUrls": true}}}"#,
+        )
+        .unwrap();
+        fs::write(
+            serve_dir.join("package.json"),
+            r#"{"static": {"cleanUrls": true}}"#,
+        )
+        .unwrap();
 
         let loader = ConfigLoader::new(serve_dir);
         let config = loader.load_configuration(None).unwrap();
 
-        // Should load default configuration
+        // Legacy config files no longer participate; defaults apply
         assert!(!config.clean_urls);
-        assert!(config.directory_listing);
     }
 
     #[test]
     fn test_custom_config_file_not_found() {
         let temp_dir = TempDir::new().unwrap();
-        let serve_dir = temp_dir.path().to_path_buf();
-
-        let loader = ConfigLoader::new(serve_dir);
+        let loader = ConfigLoader::new(temp_dir.path().to_path_buf());
         let result = loader.load_configuration(Some("nonexistent.json"));
 
         assert!(matches!(result, Err(ConfigError::FileNotFound(_))));
+    }
+
+    #[test]
+    fn test_custom_config_path_parses_serve_json_format() {
+        let temp_dir = TempDir::new().unwrap();
+        let serve_dir = temp_dir.path().to_path_buf();
+
+        let custom = serve_dir.join("my-config.json");
+        fs::write(&custom, r#"{"cleanUrls": true, "etag": false}"#).unwrap();
+
+        let loader = ConfigLoader::new(serve_dir);
+        let config = loader
+            .load_configuration(Some(custom.to_str().unwrap()))
+            .unwrap();
+
+        assert!(config.clean_urls);
+        assert!(!config.etag);
     }
 
     #[test]
@@ -328,92 +258,26 @@ mod tests {
     }
 
     #[test]
-    fn test_configuration_precedence_serve_json_over_package_json() {
+    fn test_unknown_fields_are_ignored() {
         let temp_dir = TempDir::new().unwrap();
         let serve_dir = temp_dir.path().to_path_buf();
 
-        // Create public directory
-        let public_dir = serve_dir.join("public");
-        fs::create_dir_all(&public_dir).unwrap();
-
-        // Create both serve.json and package.json
-        let serve_config = r#"{
+        // Fields from Vercel's serve (rewrites, headers, ...) parse but do nothing
+        let config_content = r#"{
             "cleanUrls": true,
-            "etag": false
+            "rewrites": [{"source": "/api/(.*)", "destination": "/api.html"}],
+            "redirects": [{"source": "/old", "destination": "/new", "type": 301}],
+            "headers": [{"source": "**", "headers": [{"key": "X", "value": "y"}]}],
+            "directoryListing": false,
+            "unlisted": ["*.log"]
         }"#;
 
-        let package_config = r#"{
-            "static": {
-                "cleanUrls": false,
-                "etag": true
-            }
-        }"#;
-
-        fs::write(serve_dir.join("serve.json"), serve_config).unwrap();
-        fs::write(serve_dir.join("package.json"), package_config).unwrap();
-
-        let loader = ConfigLoader::new(serve_dir);
-        let config = loader.load_configuration(None).unwrap();
-
-        // serve.json should take precedence
-        assert!(config.clean_urls);
-        assert!(!config.etag);
-    }
-
-    #[test]
-    fn test_now_json_fallback_with_deprecation_warning() {
-        let temp_dir = TempDir::new().unwrap();
-        let serve_dir = temp_dir.path().to_path_buf();
-
-        // Create public directory
-        let public_dir = serve_dir.join("dist");
-        fs::create_dir_all(&public_dir).unwrap();
-
-        let now_config = r#"{
-            "now": {
-                "static": {
-                    "public": "dist",
-                    "cleanUrls": true
-                }
-            }
-        }"#;
-
-        fs::write(serve_dir.join("now.json"), now_config).unwrap();
+        fs::write(serve_dir.join("serve.json"), config_content).unwrap();
 
         let loader = ConfigLoader::new(serve_dir);
         let config = loader.load_configuration(None).unwrap();
 
         assert!(config.clean_urls);
-        assert!(config.public.is_some());
-    }
-
-    #[test]
-    fn test_package_json_static_section() {
-        let temp_dir = TempDir::new().unwrap();
-        let serve_dir = temp_dir.path().to_path_buf();
-
-        // Create public directory
-        let public_dir = serve_dir.join("build");
-        fs::create_dir_all(&public_dir).unwrap();
-
-        let package_config = r#"{
-            "name": "my-app",
-            "version": "1.0.0",
-            "static": {
-                "public": "build",
-                "renderSingle": true,
-                "symlinks": true
-            }
-        }"#;
-
-        fs::write(serve_dir.join("package.json"), package_config).unwrap();
-
-        let loader = ConfigLoader::new(serve_dir);
-        let config = loader.load_configuration(None).unwrap();
-
-        assert!(config.render_single);
-        assert!(config.symlinks);
-        assert!(config.public.is_some());
     }
 
     #[test]
@@ -421,11 +285,11 @@ mod tests {
         let temp_dir = TempDir::new().unwrap();
         let serve_dir = temp_dir.path().to_path_buf();
 
-        let config_content = r#"{
-            "public": "nonexistent-dir"
-        }"#;
-
-        fs::write(serve_dir.join("serve.json"), config_content).unwrap();
+        fs::write(
+            serve_dir.join("serve.json"),
+            r#"{"public": "nonexistent-dir"}"#,
+        )
+        .unwrap();
 
         let loader = ConfigLoader::new(serve_dir);
         let result = loader.load_configuration(None);
@@ -438,33 +302,24 @@ mod tests {
         let temp_dir = TempDir::new().unwrap();
         let serve_dir = temp_dir.path().to_path_buf();
 
-        // Create absolute path public directory
         let abs_public_dir = temp_dir.path().join("absolute_public");
         fs::create_dir_all(&abs_public_dir).unwrap();
 
-        let config_content = format!(
-            r#"{{
-            "public": "{}"
-        }}"#,
-            abs_public_dir.to_string_lossy()
-        );
+        let config_content = format!(r#"{{"public": "{}"}}"#, abs_public_dir.to_string_lossy());
 
         fs::write(serve_dir.join("serve.json"), config_content).unwrap();
 
         let loader = ConfigLoader::new(serve_dir);
         let config = loader.load_configuration(None).unwrap();
 
-        assert!(config.public.is_some());
-        // Should handle absolute paths correctly
         assert!(config.public.unwrap().contains("absolute_public"));
     }
 
     #[test]
-    fn test_complex_configuration_with_all_options() {
+    fn test_all_supported_options() {
         let temp_dir = TempDir::new().unwrap();
         let serve_dir = temp_dir.path().to_path_buf();
 
-        // Create public directory
         let public_dir = serve_dir.join("dist");
         fs::create_dir_all(&public_dir).unwrap();
 
@@ -474,21 +329,7 @@ mod tests {
             "trailingSlash": true,
             "renderSingle": true,
             "symlinks": true,
-            "etag": false,
-            "directoryListing": false,
-            "headers": [
-                {
-                    "source": "**/*.@(jpg|jpeg|png|gif)",
-                    "headers": [
-                        {"key": "Cache-Control", "value": "max-age=86400"},
-                        {"key": "X-Content-Type-Options", "value": "nosniff"}
-                    ]
-                }
-            ],
-            "unlisted": [
-                "*.log",
-                "private/*"
-            ]
+            "etag": false
         }"#;
 
         fs::write(serve_dir.join("serve.json"), config_content).unwrap();
@@ -496,38 +337,11 @@ mod tests {
         let loader = ConfigLoader::new(serve_dir);
         let config = loader.load_configuration(None).unwrap();
 
-        // Verify all options are loaded correctly
         assert!(config.public.is_some());
         assert!(config.clean_urls);
         assert!(config.trailing_slash);
         assert!(config.render_single);
         assert!(config.symlinks);
         assert!(!config.etag);
-        assert!(!config.directory_listing);
-        assert_eq!(config.headers.len(), 1);
-        assert_eq!(config.headers[0].headers.len(), 2);
-        assert_eq!(config.unlisted.len(), 2);
     }
-
-    #[test]
-    fn test_malformed_now_json_structure() {
-        let temp_dir = TempDir::new().unwrap();
-        let serve_dir = temp_dir.path().to_path_buf();
-
-        // Create malformed now.json (missing "now" wrapper)
-        let malformed_config = r#"{
-            "static": {
-                "cleanUrls": true
-            }
-        }"#;
-
-        fs::write(serve_dir.join("now.json"), malformed_config).unwrap();
-
-        let loader = ConfigLoader::new(serve_dir);
-        let config = loader.load_configuration(None).unwrap();
-
-        // Should fall back to default configuration
-        assert!(!config.clean_urls); // Default value
-    }
-
 }

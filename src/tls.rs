@@ -38,7 +38,10 @@ impl std::fmt::Display for TlsError {
             TlsError::InvalidCertificate(msg) => write!(f, "Invalid certificate: {}", msg),
             TlsError::InvalidPrivateKey(msg) => write!(f, "Invalid private key: {}", msg),
             TlsError::MissingPrivateKey => {
-                write!(f, "Private key is required (--ssl-key) when using --ssl-cert")
+                write!(
+                    f,
+                    "Private key is required (--ssl-key) when using --ssl-cert"
+                )
             }
             TlsError::ConfigError(msg) => write!(f, "TLS configuration error: {}", msg),
         }

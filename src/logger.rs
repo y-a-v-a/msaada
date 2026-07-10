@@ -181,7 +181,6 @@ impl Logger {
         println!("└{}┘", "─".repeat(box_width));
         println!();
     }
-
 }
 
 impl Default for Logger {
