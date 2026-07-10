@@ -11,7 +11,6 @@ use actix_cors::Cors;
 use actix_multipart::Multipart;
 use actix_web::{
     dev::{Service, ServiceRequest, ServiceResponse, Transform},
-    get,
     middleware::{Compress, DefaultHeaders},
     post, web, App, Error, HttpRequest, HttpResponse, HttpServer, Responder,
 };
@@ -25,7 +24,6 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::process::exit;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -358,85 +356,6 @@ async fn handle_post(
     Ok(HttpResponse::Ok().json(response_data))
 }
 
-/// Static flag to track if self-test has been run
-static SELF_TEST_RUN: AtomicBool = AtomicBool::new(false);
-
-#[derive(Clone)]
-struct SelfTestConfig {
-    base_url: String,
-}
-
-/// Handler for checking if POST handler is working via self-test
-#[get("/self-test")]
-async fn self_test_endpoint(config: web::Data<SelfTestConfig>) -> impl Responder {
-    // Check if test has been run before
-    if SELF_TEST_RUN.load(Ordering::SeqCst) {
-        return HttpResponse::Ok().json(json!({
-            "status": "Test already run",
-            "success": true,
-            "note": "Server restart required to run test again"
-        }));
-    }
-
-    // Mark test as run
-    SELF_TEST_RUN.store(true, Ordering::SeqCst);
-
-    // Test JSON POST
-    let client = awc::Client::new();
-    let base_url = &config.base_url;
-    let json_test = client
-        .post(format!("{}/test-json", base_url))
-        .insert_header(("Content-Type", "application/json"))
-        .send_json(&json!({"test": "value", "number": 42}))
-        .await;
-
-    // Test form POST
-    let form_test = client
-        .post(format!("{}/test-form", base_url))
-        .insert_header(("Content-Type", "application/x-www-form-urlencoded"))
-        .send_body("name=test&value=123")
-        .await;
-
-    // Check results
-    let json_success = match json_test {
-        Ok(mut res) => {
-            if res.status().is_success() {
-                match res.json::<Value>().await {
-                    Ok(body) => body.get("json_data").is_some(),
-                    Err(_) => false,
-                }
-            } else {
-                false
-            }
-        }
-        Err(_) => false,
-    };
-
-    let form_success = match form_test {
-        Ok(mut res) => {
-            if res.status().is_success() {
-                match res.json::<Value>().await {
-                    Ok(body) => body.get("form_data").is_some(),
-                    Err(_) => false,
-                }
-            } else {
-                false
-            }
-        }
-        Err(_) => false,
-    };
-
-    // Return test results
-    HttpResponse::Ok().json(json!({
-        "status": "Self-test complete",
-        "success": json_success && form_success,
-        "tests": {
-            "json_post": json_success,
-            "form_post": form_success
-        }
-    }))
-}
-
 // Define package constants
 const PKG_NAME: &str = env!("CARGO_PKG_NAME");
 const PKG_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -693,13 +612,6 @@ async fn main() -> std::io::Result<()> {
                 .help("Create starter web files (index.html, style.css, main.js) in the directory"),
         )
         .arg(
-            Arg::new("test")
-                .long("test")
-                .required(false)
-                .action(clap::ArgAction::SetTrue)
-                .help("Enable self-test endpoint at /self-test for POST request testing"),
-        )
-        .arg(
             Arg::new("config")
                 .short('c')
                 .long("config")
@@ -922,9 +834,6 @@ async fn main() -> std::io::Result<()> {
     // Check if --init flag was provided
     let init_flag = matches.get_flag("init");
 
-    // Check if --test flag was provided
-    let test_flag = matches.get_flag("test");
-
     if init_flag {
         // Initialize the files without prompting if --init flag was used
         let index_exists = index_path.exists();
@@ -1003,21 +912,6 @@ async fn main() -> std::io::Result<()> {
         ));
     }
 
-    let self_test_data = if test_flag {
-        Some(web::Data::new(SelfTestConfig {
-            base_url: format!("{}://localhost:{}", protocol, actual_port),
-        }))
-    } else {
-        None
-    };
-
-    if test_flag {
-        app_logger.info(&format!(
-            "Self-test endpoint enabled at {}://localhost:{}/self-test",
-            protocol, actual_port
-        ));
-    }
-
     // Log compression settings
     if effective_compression_enabled {
         app_logger.info("Compression: enabled");
@@ -1069,7 +963,6 @@ async fn main() -> std::io::Result<()> {
         // Clone values that need to be moved into the closure
         let effective_serve_dir = effective_serve_dir.clone();
         let rewrites = compiled_rewrites.clone();
-        let self_test_data = self_test_data.clone();
 
         move || {
             // Create custom headers middleware
@@ -1096,12 +989,6 @@ async fn main() -> std::io::Result<()> {
                 ))
                 // Register the POST handler FIRST with highest priority
                 .service(handle_post);
-
-            // Register self-test endpoint if --test flag is provided
-            if let Some(ref data) = self_test_data {
-                app = app.app_data(data.clone());
-                app = app.service(self_test_endpoint);
-            }
 
             // Register custom file handler with rewrite and clean URLs support
             // This replaces the standard Files service to enable proper URL rewriting
