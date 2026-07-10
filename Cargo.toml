@@ -40,7 +40,6 @@ chrono = { version = "0.4", features = ["serde"] }
 actix-cors = "0.6"
 signal-hook = "0.3"
 signal-hook-tokio = { version = "0.3", features = ["futures-v0_3"] }
-atty = "0.2"
 p12-keystore = "0.2"
 regex = "1.10"
 

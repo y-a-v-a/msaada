@@ -4,6 +4,7 @@
 use chrono::{DateTime, Local};
 use colored::*;
 use std::fmt;
+use std::io::IsTerminal;
 
 #[derive(Debug, Clone, Copy)]
 pub enum LogLevel {
@@ -123,7 +124,7 @@ impl Logger {
         self.info(&format!("Server: {}", signature.bold()));
 
         if std::env::var("NODE_ENV").as_deref() == Ok("production")
-            || !atty::is(atty::Stream::Stdout)
+            || !std::io::stdout().is_terminal()
         {
             let suffix = format!(" at {}", local_url);
             self.info(&format!("Accepting connections{}", suffix));
