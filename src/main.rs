@@ -141,7 +141,7 @@ async fn handle_post(
 ) -> Result<impl Responder, Error> {
     let path_str = path.into_inner();
     let limit = size_limit.0;
-    log::info!("Received POST request to path: {}", path_str);
+    log::debug!("Received POST request to path: {}", path_str);
 
     // Extract content type
     let content_type = headers
@@ -589,9 +589,6 @@ async fn main() -> std::io::Result<()> {
     const CSS_TEMPLATE: &str = include_str!("style_template.css");
     const JS_TEMPLATE: &str = include_str!("main_template.js");
 
-    let key = "RUST_LOG";
-    env::set_var(key, "msaada=info");
-
     let matches = Command::new("Msaada")
         .version(env!("CARGO_PKG_VERSION"))
         .author("Vincent Bruijn <vebruijn@gmail.com>")
@@ -885,9 +882,6 @@ async fn main() -> std::io::Result<()> {
             );
         }
     }
-
-    // Initialize logging
-    env_logger::init_from_env(env_logger::Env::new().default_filter_or("info"));
 
     // Create server addresses for display
     let uses_https = tls_config.is_some();
