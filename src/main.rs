@@ -662,6 +662,12 @@ async fn main() -> std::io::Result<()> {
                 .help("Enable Single Page Application mode - serve index.html for all routes"),
         )
         .arg(
+            Arg::new("ssl")
+                .long("ssl")
+                .action(clap::ArgAction::SetTrue)
+                .help("Serve over HTTPS with an auto-generated self-signed certificate for localhost"),
+        )
+        .arg(
             Arg::new("ssl-cert")
                 .long("ssl-cert")
                 .value_name("FILE")
@@ -747,6 +753,7 @@ async fn main() -> std::io::Result<()> {
     let cors_enabled = matches.get_flag("cors");
     let compression_disabled = matches.get_flag("no-compression");
     let single_page_app = matches.get_flag("single");
+    let ssl_self_signed = matches.get_flag("ssl");
     let ssl_cert = matches.get_one::<String>("ssl-cert").map(|s| s.as_str());
     let ssl_key = matches.get_one::<String>("ssl-key").map(|s| s.as_str());
     let port_switching_disabled = matches.get_flag("no-port-switching");
@@ -795,13 +802,19 @@ async fn main() -> std::io::Result<()> {
     };
 
     // Validate and configure TLS if SSL arguments are provided
-    let tls_config = match tls::validate_ssl_args(ssl_cert, ssl_key) {
+    let tls_config = match tls::validate_ssl_args(ssl_self_signed, ssl_cert, ssl_key) {
         Ok(config) => config,
         Err(e) => {
             app_logger.error(&format!("SSL configuration error: {}", e));
             exit(1);
         }
     };
+
+    if ssl_self_signed {
+        app_logger.info(
+            "HTTPS with a self-signed certificate for localhost (browsers will show a warning)",
+        );
+    }
 
     // Resolve the port - check availability and auto-switch if needed
     let allow_port_switching = !port_switching_disabled;

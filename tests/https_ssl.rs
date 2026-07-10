@@ -75,6 +75,35 @@ async fn pem_certificate_support() {
     );
 }
 
+/// Test the --ssl flag: HTTPS with an auto-generated self-signed certificate
+#[tokio::test]
+async fn self_signed_auto_certificate() {
+    let server = TestServer::new_https_self_signed()
+        .await
+        .expect("Failed to start HTTPS server with --ssl");
+
+    FileSystemHelper::setup_ssl_test_files(&server.server_dir)
+        .expect("Failed to setup SSL test files");
+
+    let client = SslTestHelper::create_https_client().expect("Failed to create HTTPS client");
+
+    let response = client
+        .get(server.url())
+        .send()
+        .await
+        .expect("HTTPS GET over auto-generated certificate failed");
+
+    response.assert_status(StatusCode::OK);
+    let content = response
+        .text_for_assertions()
+        .await
+        .expect("Failed to get response text");
+    assert!(
+        content.contains("Secure Connection"),
+        "--ssl response should serve content over HTTPS"
+    );
+}
+
 /// Test JSON API over HTTPS
 #[tokio::test]
 async fn https_json_api() {

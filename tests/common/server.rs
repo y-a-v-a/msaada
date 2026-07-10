@@ -107,6 +107,42 @@ impl TestServer {
         Ok(())
     }
 
+    /// Start HTTPS server with an auto-generated self-signed certificate (--ssl)
+    pub async fn new_https_self_signed() -> Result<Self, Box<dyn std::error::Error>> {
+        let port = get_available_port().await?;
+        let temp_dir = TempDir::new()?;
+        let server_dir = temp_dir.path().to_path_buf();
+
+        std::fs::create_dir_all(&server_dir)?;
+
+        let binary_path = get_msaada_binary_path()?;
+
+        let args = vec![
+            "--port".to_string(),
+            port.to_string(),
+            "--dir".to_string(),
+            server_dir.to_string_lossy().to_string(),
+            "--ssl".to_string(),
+        ];
+
+        let process = Command::new(binary_path)
+            .args(&args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+
+        let base_url = format!("https://localhost:{}", port);
+        wait_for_https_server_ready(&base_url).await?;
+
+        Ok(TestServer {
+            process,
+            port,
+            base_url,
+            temp_dir,
+            server_dir,
+        })
+    }
+
     /// Start HTTPS server with PEM certificates
     pub async fn new_https_with_pem(
         cert_file: &std::path::Path,
