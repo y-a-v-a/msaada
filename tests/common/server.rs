@@ -33,6 +33,11 @@ impl TestServer {
         Self::new_with_options(None, None).await
     }
 
+    /// Start a new msaada test server with the POST echo endpoint enabled
+    pub async fn new_with_echo_post() -> Result<Self, Box<dyn std::error::Error>> {
+        Self::new_with_options(None, Some(vec!["--echo-post".to_string()])).await
+    }
+
     /// Start a new msaada test server with custom options
     pub async fn new_with_options(
         custom_dir: Option<PathBuf>,

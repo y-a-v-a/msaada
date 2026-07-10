@@ -356,6 +356,15 @@ async fn handle_post(
     Ok(HttpResponse::Ok().json(response_data))
 }
 
+/// Default response for POST requests when the echo endpoint is not enabled.
+async fn post_method_not_allowed() -> HttpResponse {
+    HttpResponse::MethodNotAllowed()
+        .insert_header((actix_web::http::header::ALLOW, "GET, HEAD"))
+        .json(json!({
+            "error": "POST requests are disabled. Start msaada with --echo-post to enable the POST echo endpoint."
+        }))
+}
+
 // Define package constants
 const PKG_NAME: &str = env!("CARGO_PKG_NAME");
 const PKG_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -698,6 +707,12 @@ async fn main() -> std::io::Result<()> {
                 .help("Use Last-Modified header instead of ETag for HTTP caching"),
         )
         .arg(
+            Arg::new("echo-post")
+                .long("echo-post")
+                .action(clap::ArgAction::SetTrue)
+                .help("Enable the POST echo endpoint (any POST request is echoed back as JSON); without it POST returns 405"),
+        )
+        .arg(
             Arg::new("max-post-size")
                 .long("max-post-size")
                 .value_name("BYTES")
@@ -753,6 +768,7 @@ async fn main() -> std::io::Result<()> {
     let port_switching_disabled = matches.get_flag("no-port-switching");
     let symlinks_enabled = matches.get_flag("symlinks");
     let etag_disabled = matches.get_flag("no-etag");
+    let echo_post_enabled = matches.get_flag("echo-post");
     let max_post_size = matches
         .get_one::<usize>("max-post-size")
         .copied()
@@ -919,6 +935,10 @@ async fn main() -> std::io::Result<()> {
         app_logger.info("Compression: disabled (--no-compression flag)");
     }
 
+    if echo_post_enabled {
+        app_logger.info("POST echo endpoint: enabled (--echo-post)");
+    }
+
     // Set up graceful shutdown handling
     // Create shutdown manager for future advanced shutdown handling
     let mut _shutdown_manager = shutdown::ShutdownManager::new();
@@ -986,9 +1006,15 @@ async fn main() -> std::io::Result<()> {
                 .wrap(actix_web::middleware::Condition::new(
                     effective_compression_enabled,
                     Compress::default(),
-                ))
-                // Register the POST handler FIRST with highest priority
-                .service(handle_post);
+                ));
+
+            // The POST catch-all is registered first so it takes priority over
+            // the file handler. It only echoes when --echo-post is given.
+            app = if echo_post_enabled {
+                app.service(handle_post)
+            } else {
+                app.route("/{path:.*}", web::post().to(post_method_not_allowed))
+            };
 
             // Register custom file handler with rewrite and clean URLs support
             // This replaces the standard Files service to enable proper URL rewriting

@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 /// Migrated from test_json_post() in test_post_enhanced.sh
 #[tokio::test]
 async fn json_post_handling() {
-    let server = TestServer::new()
+    let server = TestServer::new_with_echo_post()
         .await
         .expect("Failed to start test server");
 
@@ -136,7 +136,7 @@ async fn json_post_handling() {
 /// Migrated from test_form_post() in test_post_enhanced.sh
 #[tokio::test]
 async fn form_post_handling() {
-    let server = TestServer::new()
+    let server = TestServer::new_with_echo_post()
         .await
         .expect("Failed to start test server");
 
@@ -221,7 +221,7 @@ async fn form_post_handling() {
 /// Migrated from test_multipart_upload() in test_post_enhanced.sh
 #[tokio::test]
 async fn multipart_file_upload() {
-    let server = TestServer::new()
+    let server = TestServer::new_with_echo_post()
         .await
         .expect("Failed to start test server");
 
@@ -357,7 +357,7 @@ async fn multipart_file_upload() {
 /// Migrated from test_text_post() in test_post_enhanced.sh
 #[tokio::test]
 async fn text_post_handling() {
-    let server = TestServer::new()
+    let server = TestServer::new_with_echo_post()
         .await
         .expect("Failed to start test server");
 
@@ -430,7 +430,7 @@ async fn text_post_handling() {
 /// Migrated from test_binary_post() in test_post_enhanced.sh
 #[tokio::test]
 async fn binary_post_handling() {
-    let server = TestServer::new()
+    let server = TestServer::new_with_echo_post()
         .await
         .expect("Failed to start test server");
 
@@ -501,7 +501,7 @@ async fn binary_post_handling() {
 /// Migrated from test_response_format() in test_post_enhanced.sh
 #[tokio::test]
 async fn post_response_format() {
-    let server = TestServer::new()
+    let server = TestServer::new_with_echo_post()
         .await
         .expect("Failed to start test server");
 
@@ -601,5 +601,34 @@ async fn post_response_format() {
         path_value.ends_with("api/test-text"),
         "Path field should match request path, got: {}",
         path_value
+    );
+}
+
+/// Test that POST requests are rejected with 405 when --echo-post is not given
+#[tokio::test]
+async fn post_disabled_by_default() {
+    let server = TestServer::new()
+        .await
+        .expect("Failed to start test server");
+
+    let client = TestClient::new();
+
+    let response = client
+        .post_json(&server.url_for("/api/anything"), &json!({"test": true}))
+        .await
+        .expect("Failed to send POST request");
+
+    assert_eq!(
+        response.status(),
+        StatusCode::METHOD_NOT_ALLOWED,
+        "POST without --echo-post should return 405"
+    );
+    assert_eq!(
+        response
+            .headers()
+            .get("allow")
+            .and_then(|v| v.to_str().ok()),
+        Some("GET, HEAD"),
+        "405 response should carry an Allow header"
     );
 }
