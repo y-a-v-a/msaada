@@ -75,18 +75,15 @@ async fn pem_certificate_support() {
     );
 }
 
-/// Test PKCS12 certificate support
-/// Migrated from test_pkcs12_certificates() in test_https_ssl.sh
+/// Test JSON API over HTTPS
 #[tokio::test]
-async fn pkcs12_certificate_support() {
-    // Generate PKCS12 with passphrase
-    let (p12_file, pass_file) = SslTestHelper::create_temp_pkcs12_files("testpass123")
-        .expect("Failed to create PKCS12 certificates");
+async fn https_json_api() {
+    let (cert_file, key_file) =
+        SslTestHelper::create_temp_cert_files().expect("Failed to create PEM certificates");
 
-    // Start HTTPS server with PKCS12
-    let server = TestServer::new_https_with_pkcs12(p12_file.path(), pass_file.path())
+    let server = TestServer::new_https_with_pem(cert_file.path(), key_file.path())
         .await
-        .expect("Failed to start HTTPS server with PKCS12");
+        .expect("Failed to start HTTPS server");
 
     // Setup SSL test files
     FileSystemHelper::setup_ssl_test_files(&server.server_dir)
@@ -94,24 +91,6 @@ async fn pkcs12_certificate_support() {
 
     let client = SslTestHelper::create_https_client().expect("Failed to create HTTPS client");
 
-    // Sub-test 1: HTTPS connection works
-    let response = client
-        .get(server.url())
-        .send()
-        .await
-        .expect("HTTPS GET failed");
-
-    response.assert_status(StatusCode::OK);
-    let content = response
-        .text_for_assertions()
-        .await
-        .expect("Failed to get response");
-    assert!(
-        content.contains("Secure Connection"),
-        "PKCS12 HTTPS should serve content correctly"
-    );
-
-    // Sub-test 2: JSON API over HTTPS
     let response = client
         .get(server.url_for("api.json"))
         .send()
@@ -201,21 +180,5 @@ async fn ssl_error_handling() {
     assert!(
         result.is_err(),
         "Server should fail with mismatched cert and key"
-    );
-
-    // Sub-test 3: Wrong PKCS12 passphrase
-    let (p12_file, _correct_pass) =
-        SslTestHelper::create_temp_pkcs12_files("correctpass").expect("Failed to create PKCS12");
-
-    // Create wrong passphrase file
-    let mut wrong_pass_file = tempfile::NamedTempFile::new().expect("Failed to create temp file");
-    std::io::Write::write_all(&mut wrong_pass_file, b"wrongpassword")
-        .expect("Failed to write wrong passphrase");
-
-    let result = TestServer::new_https_with_pkcs12(p12_file.path(), wrong_pass_file.path()).await;
-
-    assert!(
-        result.is_err(),
-        "Server should fail with wrong PKCS12 passphrase"
     );
 }

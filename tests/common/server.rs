@@ -158,56 +158,6 @@ impl TestServer {
         })
     }
 
-    /// Start HTTPS server with PKCS12 certificate
-    pub async fn new_https_with_pkcs12(
-        p12_file: &std::path::Path,
-        pass_file: &std::path::Path,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
-        let extra_args = vec![
-            "--ssl-cert".to_string(),
-            p12_file.to_string_lossy().to_string(),
-            "--ssl-pass".to_string(),
-            pass_file.to_string_lossy().to_string(),
-        ];
-
-        let port = get_available_port().await?;
-        let temp_dir = TempDir::new()?;
-        let server_dir = temp_dir.path().to_path_buf();
-
-        // Create basic directory structure
-        std::fs::create_dir_all(&server_dir)?;
-
-        // Get path to msaada binary
-        let binary_path = get_msaada_binary_path()?;
-
-        // Build command arguments
-        let mut args = vec![
-            "--port".to_string(),
-            port.to_string(),
-            "--dir".to_string(),
-            server_dir.to_string_lossy().to_string(),
-        ];
-        args.extend(extra_args);
-
-        // Start the server process
-        let process = Command::new(binary_path)
-            .args(&args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-
-        // Wait for HTTPS server to be ready
-        let base_url = format!("https://localhost:{}", port);
-        wait_for_https_server_ready(&base_url).await?;
-
-        Ok(TestServer {
-            process,
-            port,
-            base_url,
-            temp_dir,
-            server_dir,
-        })
-    }
 }
 
 impl Drop for TestServer {

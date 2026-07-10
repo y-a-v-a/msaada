@@ -665,19 +665,13 @@ async fn main() -> std::io::Result<()> {
             Arg::new("ssl-cert")
                 .long("ssl-cert")
                 .value_name("FILE")
-                .help("Path to SSL/TLS certificate file (PEM or PKCS12/PFX format)"),
+                .help("Path to SSL/TLS certificate file (PEM format)"),
         )
         .arg(
             Arg::new("ssl-key")
                 .long("ssl-key")
                 .value_name("FILE")
-                .help("Path to private key file (required for PEM certificates)"),
-        )
-        .arg(
-            Arg::new("ssl-pass")
-                .long("ssl-pass")
-                .value_name("FILE")
-                .help("Path to file containing certificate passphrase"),
+                .help("Path to PEM private key file (required with --ssl-cert)"),
         )
         .arg(
             Arg::new("no-port-switching")
@@ -755,7 +749,6 @@ async fn main() -> std::io::Result<()> {
     let single_page_app = matches.get_flag("single");
     let ssl_cert = matches.get_one::<String>("ssl-cert").map(|s| s.as_str());
     let ssl_key = matches.get_one::<String>("ssl-key").map(|s| s.as_str());
-    let ssl_pass = matches.get_one::<String>("ssl-pass").map(|s| s.as_str());
     let port_switching_disabled = matches.get_flag("no-port-switching");
     let symlinks_enabled = matches.get_flag("symlinks");
     let etag_disabled = matches.get_flag("no-etag");
@@ -802,7 +795,7 @@ async fn main() -> std::io::Result<()> {
     };
 
     // Validate and configure TLS if SSL arguments are provided
-    let tls_config = match tls::validate_ssl_args(ssl_cert, ssl_key, ssl_pass) {
+    let tls_config = match tls::validate_ssl_args(ssl_cert, ssl_key) {
         Ok(config) => config,
         Err(e) => {
             app_logger.error(&format!("SSL configuration error: {}", e));
@@ -929,7 +922,7 @@ async fn main() -> std::io::Result<()> {
 
     // Load TLS configuration if provided
     let rustls_config = if let Some(ref tls_cfg) = tls_config {
-        match tls_cfg.load_server_config().await {
+        match tls_cfg.load_server_config() {
             Ok(config) => Some(config),
             Err(e) => {
                 app_logger.error(&format!("Failed to load TLS configuration: {}", e));
