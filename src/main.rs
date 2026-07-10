@@ -1,4 +1,3 @@
-mod clipboard;
 mod config;
 mod logger;
 mod network;
@@ -681,13 +680,6 @@ async fn main() -> std::io::Result<()> {
                 .help("Path to file containing certificate passphrase"),
         )
         .arg(
-            Arg::new("no-clipboard")
-                .short('n')
-                .long("no-clipboard")
-                .action(clap::ArgAction::SetTrue)
-                .help("Don't automatically copy server URL to clipboard"),
-        )
-        .arg(
             Arg::new("no-port-switching")
                 .long("no-port-switching")
                 .action(clap::ArgAction::SetTrue)
@@ -764,7 +756,6 @@ async fn main() -> std::io::Result<()> {
     let ssl_cert = matches.get_one::<String>("ssl-cert").map(|s| s.as_str());
     let ssl_key = matches.get_one::<String>("ssl-key").map(|s| s.as_str());
     let ssl_pass = matches.get_one::<String>("ssl-pass").map(|s| s.as_str());
-    let clipboard_disabled = matches.get_flag("no-clipboard");
     let port_switching_disabled = matches.get_flag("no-port-switching");
     let symlinks_enabled = matches.get_flag("symlinks");
     let etag_disabled = matches.get_flag("no-etag");
@@ -809,9 +800,6 @@ async fn main() -> std::io::Result<()> {
             exit(1);
         }
     };
-
-    // Setup clipboard manager
-    let clipboard_manager = clipboard::ClipboardManager::new(!clipboard_disabled);
 
     // Validate and configure TLS if SSL arguments are provided
     let tls_config = match tls::validate_ssl_args(ssl_cert, ssl_key, ssl_pass) {
@@ -910,16 +898,6 @@ async fn main() -> std::io::Result<()> {
         &server_addresses.local,
         server_addresses.network.as_deref(),
     );
-
-    // Copy URL to clipboard if enabled
-    let protocol = if uses_https { "https" } else { "http" };
-
-    if !clipboard_disabled {
-        let server_url = format!("{}://localhost:{}", protocol, actual_port);
-        if let Err(e) = clipboard_manager.copy_server_url(&server_url) {
-            app_logger.warn(&format!("Could not copy to clipboard: {}", e));
-        }
-    }
 
     if let Some(prev_port) = server_addresses.previous_port {
         app_logger.warn(&format!(

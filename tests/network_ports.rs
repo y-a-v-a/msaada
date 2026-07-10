@@ -77,7 +77,6 @@ async fn port_conflict_resolution() {
         .arg("--dir")
         .arg(&server.server_dir)
         .arg("--no-port-switching")
-        .arg("--no-clipboard")
         .output()
         .expect("Failed to execute second server");
 
@@ -124,7 +123,6 @@ async fn port_boundary_validation() {
         .arg("0")
         .arg("--dir")
         .arg(&server.server_dir)
-        .arg("--no-clipboard")
         .output()
         .expect("Failed to execute with port 0");
 
@@ -141,7 +139,6 @@ async fn port_boundary_validation() {
         .arg("65536")
         .arg("--dir")
         .arg(&server.server_dir)
-        .arg("--no-clipboard")
         .output()
         .expect("Failed to execute with port 65536");
 
@@ -163,7 +160,6 @@ async fn port_boundary_validation() {
         .arg("80")
         .arg("--dir")
         .arg(&server.server_dir)
-        .arg("--no-clipboard")
         .arg("--no-port-switching")
         .output()
         .expect("Failed to execute with port 80");
@@ -383,7 +379,6 @@ async fn network_error_recovery() {
         .arg("3506")
         .arg("--dir")
         .arg("/nonexistent/directory/path/that/does/not/exist")
-        .arg("--no-clipboard")
         .output()
         .expect("Failed to execute with invalid directory");
 
@@ -423,7 +418,6 @@ async fn network_error_recovery() {
         .arg("3507")
         .arg("--dir")
         .arg(&no_perm_dir)
-        .arg("--no-clipboard")
         .output()
         .expect("Failed to execute with permission issue");
 
