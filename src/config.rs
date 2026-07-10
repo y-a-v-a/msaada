@@ -6,20 +6,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Rewrite {
-    pub source: String,
-    pub destination: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Redirect {
-    pub source: String,
-    pub destination: String,
-    #[serde(rename = "type")]
-    pub redirect_type: u16,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HeaderEntry {
     pub key: String,
     pub value: String,
@@ -39,12 +25,6 @@ pub struct Configuration {
 
     #[serde(default = "default_clean_urls")]
     pub clean_urls: bool,
-
-    #[serde(default)]
-    pub rewrites: Vec<Rewrite>,
-
-    #[serde(default)]
-    pub redirects: Vec<Redirect>,
 
     #[serde(default)]
     pub headers: Vec<Header>,
@@ -83,8 +63,6 @@ impl Default for Configuration {
         Configuration {
             public: None,
             clean_urls: default_clean_urls(),
-            rewrites: Vec::new(),
-            redirects: Vec::new(),
             headers: Vec::new(),
             directory_listing: default_directory_listing(),
             unlisted: Vec::new(),
@@ -184,10 +162,7 @@ impl ConfigLoader {
                 "serve.json" => {
                     config = serde_json::from_str(&contents)
                         .map_err(|e| ConfigError::ParseError(format!("serve.json: {}", e)))?;
-                    log::info!(
-                        "Parsed serve.json successfully, rewrites: {}",
-                        config.rewrites.len()
-                    );
+                    log::info!("Parsed serve.json successfully");
                 }
                 "now.json" => {
                     #[derive(Deserialize)]
@@ -273,25 +248,6 @@ impl ConfigLoader {
             }
         }
 
-        // Validate rewrite sources are valid patterns
-        for rewrite in &config.rewrites {
-            if rewrite.source.is_empty() || rewrite.destination.is_empty() {
-                return Err(ConfigError::ValidationError(
-                    "Rewrite source and destination cannot be empty".to_string(),
-                ));
-            }
-        }
-
-        // Validate redirect types are valid HTTP status codes
-        for redirect in &config.redirects {
-            if !(300..400).contains(&redirect.redirect_type) {
-                return Err(ConfigError::ValidationError(format!(
-                    "Invalid redirect status code: {}",
-                    redirect.redirect_type
-                )));
-            }
-        }
-
         Ok(())
     }
 }
@@ -308,7 +264,7 @@ mod tests {
         assert!(!config.clean_urls);
         assert!(config.directory_listing);
         assert!(config.etag);
-        assert_eq!(config.rewrites.len(), 0);
+        assert_eq!(config.headers.len(), 0);
     }
 
     #[test]
@@ -322,10 +278,7 @@ mod tests {
 
         let config_content = r#"{
             "public": "public/",
-            "cleanUrls": true,
-            "rewrites": [
-                {"source": "**", "destination": "/index.html"}
-            ]
+            "cleanUrls": true
         }"#;
 
         fs::write(serve_dir.join("serve.json"), config_content).unwrap();
@@ -335,8 +288,6 @@ mod tests {
 
         assert!(config.public.is_some());
         assert!(config.clean_urls);
-        assert_eq!(config.rewrites.len(), 1);
-        assert_eq!(config.rewrites[0].source, "**");
     }
 
     #[test]
@@ -466,46 +417,6 @@ mod tests {
     }
 
     #[test]
-    fn test_validation_invalid_redirect_status_codes() {
-        let temp_dir = TempDir::new().unwrap();
-        let serve_dir = temp_dir.path().to_path_buf();
-
-        let config_content = r#"{
-            "redirects": [
-                {"source": "/old", "destination": "/new", "type": 200},
-                {"source": "/bad", "destination": "/good", "type": 400}
-            ]
-        }"#;
-
-        fs::write(serve_dir.join("serve.json"), config_content).unwrap();
-
-        let loader = ConfigLoader::new(serve_dir);
-        let result = loader.load_configuration(None);
-
-        assert!(matches!(result, Err(ConfigError::ValidationError(_))));
-    }
-
-    #[test]
-    fn test_validation_empty_rewrite_rules() {
-        let temp_dir = TempDir::new().unwrap();
-        let serve_dir = temp_dir.path().to_path_buf();
-
-        let config_content = r#"{
-            "rewrites": [
-                {"source": "", "destination": "/index.html"},
-                {"source": "/api/*", "destination": ""}
-            ]
-        }"#;
-
-        fs::write(serve_dir.join("serve.json"), config_content).unwrap();
-
-        let loader = ConfigLoader::new(serve_dir);
-        let result = loader.load_configuration(None);
-
-        assert!(matches!(result, Err(ConfigError::ValidationError(_))));
-    }
-
-    #[test]
     fn test_validation_nonexistent_public_directory() {
         let temp_dir = TempDir::new().unwrap();
         let serve_dir = temp_dir.path().to_path_buf();
@@ -565,14 +476,6 @@ mod tests {
             "symlinks": true,
             "etag": false,
             "directoryListing": false,
-            "rewrites": [
-                {"source": "/api/*", "destination": "/api/index.html"},
-                {"source": "**", "destination": "/index.html"}
-            ],
-            "redirects": [
-                {"source": "/old-api/*", "destination": "/api/", "type": 301},
-                {"source": "/legacy", "destination": "/", "type": 302}
-            ],
             "headers": [
                 {
                     "source": "**/*.@(jpg|jpeg|png|gif)",
@@ -601,15 +504,9 @@ mod tests {
         assert!(config.symlinks);
         assert!(!config.etag);
         assert!(!config.directory_listing);
-        assert_eq!(config.rewrites.len(), 2);
-        assert_eq!(config.redirects.len(), 2);
         assert_eq!(config.headers.len(), 1);
         assert_eq!(config.headers[0].headers.len(), 2);
         assert_eq!(config.unlisted.len(), 2);
-
-        // Verify redirect status codes
-        assert_eq!(config.redirects[0].redirect_type, 301);
-        assert_eq!(config.redirects[1].redirect_type, 302);
     }
 
     #[test]
@@ -633,29 +530,4 @@ mod tests {
         assert!(!config.clean_urls); // Default value
     }
 
-    #[test]
-    fn test_valid_redirect_status_codes() {
-        let temp_dir = TempDir::new().unwrap();
-        let serve_dir = temp_dir.path().to_path_buf();
-
-        let config_content = r#"{
-            "redirects": [
-                {"source": "/moved", "destination": "/new", "type": 301},
-                {"source": "/temp", "destination": "/temporary", "type": 302},
-                {"source": "/see-other", "destination": "/other", "type": 303},
-                {"source": "/perm", "destination": "/permanent", "type": 308}
-            ]
-        }"#;
-
-        fs::write(serve_dir.join("serve.json"), config_content).unwrap();
-
-        let loader = ConfigLoader::new(serve_dir);
-        let config = loader.load_configuration(None).unwrap();
-
-        assert_eq!(config.redirects.len(), 4);
-        assert_eq!(config.redirects[0].redirect_type, 301);
-        assert_eq!(config.redirects[1].redirect_type, 302);
-        assert_eq!(config.redirects[2].redirect_type, 303);
-        assert_eq!(config.redirects[3].redirect_type, 308);
-    }
 }

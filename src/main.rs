@@ -1,7 +1,6 @@
 mod config;
 mod logger;
 mod network;
-mod rewrite;
 mod spa;
 mod tls;
 
@@ -22,7 +21,6 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::process::exit;
-use std::sync::Arc;
 use std::time::Instant;
 
 // Custom HTTP request logging middleware
@@ -369,18 +367,15 @@ const PKG_VERSION: &str = env!("CARGO_PKG_VERSION");
 const PKG_AUTHORS: &str = env!("CARGO_PKG_AUTHORS");
 const SERVER_SIGNATURE: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"));
 
-/// Custom file handler that supports URL rewrites and clean URLs
-/// This replaces the standard Files service to enable proper rewrite support
+/// Custom file handler with clean-URL support
 ///
 /// File precedence order:
-/// 1. Try to serve the requested file directly (actual files take precedence)
-/// 2. If file not found, apply rewrite rules and try the rewritten path
-/// 3. Try clean URLs (add .html extension) if enabled
-/// 4. Finally, try index.html in the directory
-async fn serve_file_with_rewrites(
+/// 1. Try to serve the requested file directly
+/// 2. Try clean URLs (add .html extension) if enabled
+/// 3. Finally, try index.html in the directory
+async fn serve_file(
     req: HttpRequest,
     serve_dir: PathBuf,
-    rewrites: Option<Arc<[rewrite::CompiledRewrite]>>,
     clean_urls: bool,
     use_etag: bool,
     symlinks_enabled: bool,
@@ -515,35 +510,7 @@ async fn serve_file_with_rewrites(
         }
     };
 
-    // Step 1: Try to serve the original path directly (files take precedence over rewrites)
-    match try_serve_path(&original_path) {
-        Ok(file) => return Ok(file),
-        Err(err) => {
-            // If it's a permission error, return immediately
-            if err.as_response_error().status_code() == actix_web::http::StatusCode::FORBIDDEN {
-                return Err(err);
-            }
-            // Otherwise, continue to try rewrites
-        }
-    }
-
-    // Step 2: If original path not found, try applying rewrites
-    if let Some(ref rewrite_rules) = rewrites {
-        if let Some(rewritten_path) = rewrite::match_rewrite(&original_path, rewrite_rules.as_ref())
-        {
-            log::debug!("Rewrite matched: {} -> {}", original_path, rewritten_path);
-            match try_serve_path(&rewritten_path) {
-                Ok(file) => return Ok(file),
-                Err(err) => {
-                    // Return the error from the rewritten path
-                    return Err(err);
-                }
-            }
-        }
-    }
-
-    // Step 3: No file found and no rewrites matched, return 404
-    Err(actix_web::error::ErrorNotFound("File not found"))
+    try_serve_path(&original_path)
 }
 
 fn normalize_request_path(path: &str) -> Option<PathBuf> {
@@ -929,27 +896,9 @@ async fn main() -> std::io::Result<()> {
         None
     };
 
-    // Compile rewrites with regex patterns
-    let compiled_rewrites: Option<Arc<[rewrite::CompiledRewrite]>> =
-        if !configuration.rewrites.is_empty() {
-            match rewrite::compile_rewrites(&configuration.rewrites) {
-                Ok(compiled) => {
-                    log::info!("Loaded {} URL rewrites from configuration", compiled.len());
-                    Some(Arc::from(compiled))
-                }
-                Err(e) => {
-                    app_logger.error(&format!("Failed to compile rewrite patterns: {}", e));
-                    exit(1);
-                }
-            }
-        } else {
-            None
-        };
-
     let server = HttpServer::new({
         // Clone values that need to be moved into the closure
         let effective_serve_dir = effective_serve_dir.clone();
-        let rewrites = compiled_rewrites.clone();
 
         move || {
             // Create custom headers middleware
@@ -983,24 +932,15 @@ async fn main() -> std::io::Result<()> {
                 app.route("/{path:.*}", web::post().to(post_method_not_allowed))
             };
 
-            // Register custom file handler with rewrite and clean URLs support
-            // This replaces the standard Files service to enable proper URL rewriting
+            // Register custom file handler with clean URLs support
             let file_handler = {
                 let serve_dir = effective_serve_dir.clone();
-                let rewrites_clone = rewrites.clone();
                 let clean_urls = effective_clean_urls;
                 let use_etag = effective_etag_enabled;
                 let symlinks = effective_symlinks_enabled;
 
                 move |req: HttpRequest| {
-                    serve_file_with_rewrites(
-                        req,
-                        serve_dir.clone(),
-                        rewrites_clone.clone(),
-                        clean_urls,
-                        use_etag,
-                        symlinks,
-                    )
+                    serve_file(req, serve_dir.clone(), clean_urls, use_etag, symlinks)
                 }
             };
 

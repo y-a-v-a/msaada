@@ -30,11 +30,6 @@ async fn serve_json_config() {
         etag: Some(true),
         directory_listing: Some(false),
         symlinks: Some(false),
-        rewrites: vec![
-            json!({"source": "/api/(.*)", "destination": "/api/index.html"}),
-            json!({"source": "/old", "destination": "/new.html"}),
-        ],
-        redirects: vec![json!({"source": "/redirect-test", "destination": "/", "type": 301})],
         headers: vec![json!({
             "source": "**/*.json",
             "headers": [

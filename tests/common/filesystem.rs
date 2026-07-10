@@ -162,12 +162,6 @@ impl FileSystemHelper {
             if let Some(symlinks) = opts.symlinks {
                 config["symlinks"] = serde_json::Value::Bool(symlinks);
             }
-            if !opts.rewrites.is_empty() {
-                config["rewrites"] = serde_json::Value::Array(opts.rewrites);
-            }
-            if !opts.redirects.is_empty() {
-                config["redirects"] = serde_json::Value::Array(opts.redirects);
-            }
             if !opts.headers.is_empty() {
                 config["headers"] = serde_json::Value::Array(opts.headers);
             }
@@ -272,10 +266,6 @@ impl FileSystemHelper {
         let config = json!({
             "cleanUrls": true,
             "trailingSlash": false,
-            "rewrites": [
-                { "source": "/api/(.*)", "destination": "/api.html" },
-                { "source": "/old-path", "destination": "/new-path" }
-            ],
             "headers": [
                 {
                     "source": "**/*.css",
@@ -584,8 +574,6 @@ pub struct ServeJsonOptions {
     pub etag: Option<bool>,
     pub directory_listing: Option<bool>,
     pub symlinks: Option<bool>,
-    pub rewrites: Vec<serde_json::Value>,
-    pub redirects: Vec<serde_json::Value>,
     pub headers: Vec<serde_json::Value>,
 }
 
