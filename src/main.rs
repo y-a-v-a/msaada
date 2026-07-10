@@ -2,7 +2,6 @@ mod config;
 mod logger;
 mod network;
 mod rewrite;
-mod shutdown;
 mod spa;
 mod tls;
 
@@ -917,16 +916,6 @@ async fn main() -> std::io::Result<()> {
         app_logger.info("POST echo endpoint: enabled (--echo-post)");
     }
 
-    // Set up graceful shutdown handling
-    // Create shutdown manager for future advanced shutdown handling
-    let mut _shutdown_manager = shutdown::ShutdownManager::new();
-
-    // For now, continue using basic signal handling as integrating full ShutdownManager
-    // requires server handle management which is more complex
-    if let Err(e) = shutdown::setup_basic_signal_handling().await {
-        app_logger.error(&format!("Failed to setup signal handling: {}", e));
-    }
-
     // Load TLS configuration if provided
     let rustls_config = if let Some(ref tls_cfg) = tls_config {
         match tls_cfg.load_server_config() {
@@ -1065,6 +1054,10 @@ async fn main() -> std::io::Result<()> {
         }
     });
 
+    // Actix handles SIGINT/SIGTERM itself: it stops accepting connections and
+    // waits for in-flight requests, capped by this timeout (seconds).
+    let server = server.shutdown_timeout(5);
+
     // Bind server with or without TLS
     let server = if let Some(rustls_config) = rustls_config {
         server.bind_rustls_0_23(("0.0.0.0", actual_port), rustls_config)?
@@ -1073,5 +1066,7 @@ async fn main() -> std::io::Result<()> {
     };
 
     // Start the server
-    server.run().await
+    let result = server.run().await;
+    app_logger.info("Server stopped. Bye!");
+    result
 }

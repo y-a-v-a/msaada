@@ -182,15 +182,6 @@ impl Logger {
         println!();
     }
 
-    pub fn shutdown_message(&self) {
-        println!();
-        self.info("Gracefully shutting down. Please wait...");
-    }
-
-    pub fn force_shutdown_message(&self) {
-        println!();
-        self.warn("Force-closing all open sockets...");
-    }
 }
 
 impl Default for Logger {
