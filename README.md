@@ -6,25 +6,24 @@
 [![Tests](https://github.com/y-a-v-a/msaada/actions/workflows/test.yaml/badge.svg)](https://github.com/y-a-v-a/msaada/actions/workflows/test.yaml)
 [![Release](https://github.com/y-a-v-a/msaada/actions/workflows/release.yaml/badge.svg)](https://github.com/y-a-v-a/msaada/actions/workflows/release.yaml)
 
-A powerful, lightweight HTTP server for local web development. Easily serve static files from any directory with advanced features like HTTPS support, SPA routing, and automatic configuration.
+A slick, simple HTTP server for local web development. Serve static files
+from any directory — with HTTPS one flag away, SPA routing, CORS, and a
+POST echo endpoint for frontend development.
 
 ## Features
 
-- 🚀 **Fast & Lightweight**: Built with Rust and Actix-web for optimal performance
-- 🔒 **HTTPS/SSL Support**: Serve over HTTPS with PEM or PKCS12 certificates
-- ⚙️ **Configuration Files**: Support for serve.json, package.json, and now.json configs
-- 🎨 **Colored Logging**: Beautiful terminal output with timestamps and color coding
-- 🌐 **CORS Support**: Enable cross-origin requests for API development
-- 📦 **Gzip Compression**: Automatic response compression for faster transfers
-- 🚦 **Smart Port Management**: Automatic port switching when ports are occupied
-- 📋 **Clipboard Integration**: Automatically copy server URL using system clipboard commands (wl-copy/xclip/xsel on Linux, pbcopy on macOS, clip on Windows)
-- 🏃 **SPA Support**: Single Page Application routing with --single flag
-- ⚡ **ETag/Caching**: Smart caching with ETag and Last-Modified headers
-- 🔗 **Symlinks Support**: Follow symbolic links in your file system
-- 🛑 **Graceful Shutdown**: Clean server shutdown on SIGINT/SIGTERM
-- 📝 **Auto-Initialize**: Create basic HTML, CSS, and JavaScript files
-- 🔄 **POST Echo**: Accept POST requests and return data as JSON
-- 🛡️ **Development Focused**: Optimized for local development workflows
+- 🚀 **Fast & Lightweight**: Built with Rust and Actix-web
+- 🔒 **Instant HTTPS**: `--ssl` generates a self-signed localhost certificate in memory — no files to create; bring your own PEM certificate if you prefer
+- 🏃 **SPA Support**: Single Page Application routing with `--single`
+- 🌐 **CORS Support**: Enable cross-origin requests with `--cors`
+- 🔄 **POST Echo**: `--echo-post` echoes any POST request back as JSON — handy for form and fetch testing
+- 🚦 **Smart Port Management**: Automatic port switching when ports are occupied, with your network IP printed for phone testing
+- 📦 **Gzip Compression**: Automatic response compression (opt out with `--no-compression`)
+- ⚡ **ETag/Caching**: Smart caching with ETag or Last-Modified headers
+- 🎨 **Colored Logging**: Clean terminal output with timestamps and per-request lines
+- ⚙️ **Optional serve.json**: One small config file when flags aren't enough
+- 📝 **Auto-Initialize**: `--init` creates starter HTML, CSS, and JavaScript files
+- 🛑 **Graceful Shutdown**: Clean drain of in-flight requests on Ctrl-C
 
 ## Installation
 
@@ -63,7 +62,10 @@ msaada --port 3000 --dir /path/to/empty/dir --init
 ### Advanced Usage
 
 ```bash
-# Serve with HTTPS
+# HTTPS with zero setup (self-signed certificate for localhost)
+msaada --port 3000 --dir . --ssl
+
+# HTTPS with your own PEM certificate
 msaada --port 443 --dir . \
   --ssl-cert /path/to/cert.pem \
   --ssl-key /path/to/key.pem
@@ -73,11 +75,8 @@ msaada --port 3000 --dir ./dist \
   --single \
   --cors
 
-# Development server with all features
-msaada --port 3000 --dir ./src \
-  --cors \
-  --single \
-  --no-clipboard
+# Frontend form testing: echo every POST back as JSON
+msaada --port 3000 --dir ./src --echo-post
 ```
 
 ## Command-Line Options
@@ -87,19 +86,20 @@ msaada --port 3000 --dir ./src \
 - `--port, -p <PORT>` - Port number to serve on (required)
 - `--dir, -d <DIRECTORY>` - Directory to serve files from (required)
 - `--init` - Initialize basic web files (index.html, style.css, main.js)
-- `--test` - Enable self-test endpoint at /self-test
-- `--config <PATH>` - Specify custom path to serve.json configuration file
+- `--config <PATH>` - Path to a configuration file in serve.json format
 
 ### SSL/TLS Options
 
-- `--ssl-cert <PATH>` - Path to SSL/TLS certificate (PEM or PKCS12 format)
-- `--ssl-key <PATH>` - Path to SSL/TLS private key (for PEM certificates)
-- `--ssl-pass <PATH>` - Path to file containing certificate passphrase
+- `--ssl` - Serve over HTTPS with an auto-generated self-signed certificate for localhost
+- `--ssl-cert <PATH>` - Path to an SSL/TLS certificate (PEM format)
+- `--ssl-key <PATH>` - Path to the PEM private key (required with `--ssl-cert`)
 
 ### Web Features
 
 - `--cors` - Enable CORS headers (Access-Control-Allow-Origin: *)
-- `--single` - SPA mode: rewrite all not-found requests to index.html
+- `--single` - SPA mode: serve index.html for not-found routes
+- `--echo-post` - Enable the POST echo endpoint (without it, POST returns 405)
+- `--max-post-size <BYTES>` - Cap for POST bodies (default 4 MiB)
 - `--no-compression` - Disable gzip compression
 - `--symlinks` - Follow symbolic links instead of showing 404
 - `--no-etag` - Use Last-Modified header instead of ETag for caching
@@ -107,48 +107,44 @@ msaada --port 3000 --dir ./src \
 ### Development Options
 
 - `--no-request-logging` - Disable request logging to console
-- `--no-clipboard` - Don't copy server URL to clipboard (feature requires OS clipboard commands)
+- `--no-timestamps` - Disable timestamps in log messages
 - `--no-port-switching` - Don't switch ports when specified port is taken
 
-## Configuration Files
+## Configuration File
 
-Msaada supports configuration through JSON files with the following precedence:
-
-1. `serve.json` (highest priority)
-2. `now.json`
-3. `package.json` (under "static" field)
-
-### Example serve.json
+Configuration is optional. When a `serve.json` exists in the served
+directory (or a file is passed via `--config`), these keys apply:
 
 ```json
 {
   "public": "dist",
   "cleanUrls": true,
   "trailingSlash": false,
-  "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api/index.html" }
-  ],
-  "headers": [
-    {
-      "source": "**/*.@(jpg|jpeg|gif|png)",
-      "headers": [
-        { "key": "Cache-Control", "value": "max-age=7200" }
-      ]
-    }
-  ],
-  "directoryListing": false
+  "renderSingle": false,
+  "symlinks": false,
+  "etag": true
 }
 ```
+
+- `public` - Subdirectory to serve as the document root
+- `cleanUrls` - Serve `/about` from `about.html`
+- `trailingSlash` - Add (true) or strip (false) trailing slashes in SPA mode
+- `renderSingle` - SPA mode, same as `--single`
+- `symlinks` - Follow symbolic links, same as `--symlinks`
+- `etag` - ETag caching headers (Last-Modified when false)
+
+Unknown keys are ignored, so a `serve.json` written for Vercel's serve
+still parses. Command-line flags always win over the config file.
 
 ## Examples
 
 ### HTTPS Development Server
 
 ```bash
-# Generate self-signed certificate (for development only)
-openssl req -x509 -newkey rsa:4096 -keyout key.pem -out cert.pem -days 365 -nodes
+# Zero-setup HTTPS (self-signed, browsers will show a warning once)
+msaada --port 3000 --dir ./public --ssl
 
-# Serve with HTTPS
+# Or bring your own certificate
 msaada --port 443 --dir ./public \
   --ssl-cert cert.pem \
   --ssl-key key.pem
@@ -164,15 +160,6 @@ msaada --port 3000 --dir ./build \
   --no-etag
 ```
 
-### API Mock Server
-
-```bash
-# Enable CORS and logging for API development
-msaada --port 8080 --dir ./mocks \
-  --cors \
-  --test
-```
-
 ### Static Documentation Site
 
 ```bash
@@ -183,7 +170,9 @@ msaada --port 8080 --dir ./docs
 
 ## POST Request Handling
 
-The server accepts POST requests and echoes them back as JSON:
+With `--echo-post`, the server accepts POST requests on any path and
+echoes them back as JSON. Without the flag, POST requests get a
+405 Method Not Allowed.
 
 ### Supported Content Types
 
@@ -196,6 +185,8 @@ The server accepts POST requests and echoes them back as JSON:
 ### Example POST Request
 
 ```bash
+msaada --port 3000 --dir . --echo-post
+
 curl -X POST \
   -H "Content-Type: application/json" \
   -d '{"name":"John","age":30}' \
@@ -216,49 +207,35 @@ Response:
 
 ## Testing
 
-### Run Tests
-
 ```bash
-# Run all tests
+# Run all tests (unit + integration)
 cargo test
 
-# Run specific test
-cargo test test_name
+# Run a specific integration suite
+cargo test --test http_server
 
 # Run with output
 cargo test -- --nocapture
-```
-
-### Test POST Functionality
-
-```bash
-# Comprehensive test suite
-./tests/run_test.sh
-
-# Simple POST test
-./tests/test_post.sh 3000
 ```
 
 ## Architecture
 
 Msaada is built with a modular architecture:
 
-- **Core Server**: Actix-web based HTTP/HTTPS server
-- **File Serving**: Static file serving with actix-files
-- **Configuration**: JSON-based configuration system
-- **Logging**: Structured, colored logging system
-- **Network**: Port management and network utilities
-- **TLS**: SSL/TLS certificate handling
-- **Middleware**: CORS, compression, headers
-- **Utilities**: Clipboard, SPA support, graceful shutdown
+- **Core Server** (`main.rs`): Actix-web based HTTP/HTTPS server, routing, middleware
+- **Configuration** (`config.rs`): Optional serve.json parsing
+- **Logging** (`logger.rs`): Structured, colored logging — the single output sink
+- **Network** (`network.rs`): Port management and network IP detection
+- **TLS** (`tls.rs`): PEM certificate loading and self-signed generation
+- **SPA** (`spa.rs`): Single Page Application fallback handling
 
 ## Security Notes
 
 - This server is intended for **development use only**
-- By default, binds to localhost for security
-- HTTPS support uses standard TLS libraries
+- HTTPS support uses rustls; `--ssl` certificates are self-signed and per-process
 - No authentication or authorization built-in
-- File serving is restricted to specified directory
+- File serving is restricted to the specified directory (path traversal is blocked)
+- Hidden files (dotfiles) are not served, except `.well-known`
 
 ## Troubleshooting
 
@@ -275,19 +252,8 @@ msaada --port 3000 --dir . --no-port-switching
 
 ### Certificate Issues
 
-For PKCS12 certificates:
-```bash
-msaada --port 443 --dir . \
-  --ssl-cert certificate.pfx \
-  --ssl-pass passphrase.txt
-```
-
-For PEM certificates:
-```bash
-msaada --port 443 --dir . \
-  --ssl-cert cert.pem \
-  --ssl-key key.pem
-```
+`--ssl-cert` expects PEM format and requires `--ssl-key`. For zero-setup
+local HTTPS, use `--ssl` instead — no files needed.
 
 ### SPA Routing Issues
 
