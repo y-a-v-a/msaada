@@ -7,9 +7,45 @@ mod common;
 
 use common::assertions::ResponseAssertions;
 use common::prelude::*;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 use tokio::time::sleep;
+
+/// Run the msaada binary expecting it to exit on its own (e.g. with a
+/// startup error). Returns `Some((success, stderr))` once it exits, or
+/// `None` if it is still running after `timeout` — meaning the server
+/// started successfully — in which case the process is killed. This keeps
+/// tests from hanging when run as root, where privileged ports and
+/// unreadable directories don't produce the expected startup failure.
+fn run_msaada_expecting_exit(args: &[&str], timeout: Duration) -> Option<(bool, String)> {
+    let msaada_bin = env!("CARGO_BIN_EXE_msaada");
+    let mut child = Command::new(msaada_bin)
+        .args(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("Failed to spawn msaada");
+
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        match child.try_wait().expect("Failed to poll msaada process") {
+            Some(status) => {
+                let mut stderr = String::new();
+                if let Some(mut err) = child.stderr.take() {
+                    use std::io::Read;
+                    let _ = err.read_to_string(&mut stderr);
+                }
+                return Some((status.success(), stderr));
+            }
+            None if std::time::Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            None => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
 
 /// Test port availability checking
 #[tokio::test]
@@ -77,7 +113,6 @@ async fn port_conflict_resolution() {
         .arg("--dir")
         .arg(&server.server_dir)
         .arg("--no-port-switching")
-        .arg("--no-clipboard")
         .output()
         .expect("Failed to execute second server");
 
@@ -124,7 +159,6 @@ async fn port_boundary_validation() {
         .arg("0")
         .arg("--dir")
         .arg(&server.server_dir)
-        .arg("--no-clipboard")
         .output()
         .expect("Failed to execute with port 0");
 
@@ -141,7 +175,6 @@ async fn port_boundary_validation() {
         .arg("65536")
         .arg("--dir")
         .arg(&server.server_dir)
-        .arg("--no-clipboard")
         .output()
         .expect("Failed to execute with port 65536");
 
@@ -156,31 +189,30 @@ async fn port_boundary_validation() {
         "Port 65536 should be rejected as out of range"
     );
 
-    // Sub-test 3: Privileged port (< 1024) should fail for non-root users
-    // On most systems, binding to port 80 requires root privileges
-    let output_priv = Command::new(msaada_bin)
-        .arg("--port")
-        .arg("80")
-        .arg("--dir")
-        .arg(&server.server_dir)
-        .arg("--no-clipboard")
-        .arg("--no-port-switching")
-        .output()
-        .expect("Failed to execute with port 80");
+    // Sub-test 3: Privileged port (< 1024) should fail for non-root users.
+    // As root the bind succeeds and the server keeps running; the helper
+    // kills it after the timeout and reports None, which is also acceptable.
+    let dir_arg = server.server_dir.to_string_lossy().to_string();
+    let result_priv = run_msaada_expecting_exit(
+        &["--port", "80", "--dir", &dir_arg, "--no-port-switching"],
+        Duration::from_secs(3),
+    );
 
-    // If running as non-root, should see permission error
-    // If running as root, it may succeed (we accept both outcomes)
-    let stderr_priv = String::from_utf8_lossy(&output_priv.stderr);
-    let has_permission_handling = stderr_priv.contains("permission")
-        || stderr_priv.contains("denied")
-        || stderr_priv.contains("bind")
-        || output_priv.status.success(); // May succeed if root
+    let has_permission_handling = match result_priv {
+        // Non-root: startup should fail with a permission-style error
+        Some((success, stderr)) => {
+            success
+                || stderr.contains("permission")
+                || stderr.contains("denied")
+                || stderr.contains("bind")
+        }
+        // Root: server started fine and was killed by the helper
+        None => true,
+    };
 
-    // We don't assert this as failure, just verify it's handled gracefully (no panic)
-    // The test passes if the server either denied the port or succeeded (if running as root)
     assert!(
         has_permission_handling,
-        "Privileged port handling should be graceful (permission error or success if root)"
+        "Privileged port handling should be graceful (permission error, or success if root)"
     );
 }
 
@@ -383,7 +415,6 @@ async fn network_error_recovery() {
         .arg("3506")
         .arg("--dir")
         .arg("/nonexistent/directory/path/that/does/not/exist")
-        .arg("--no-clipboard")
         .output()
         .expect("Failed to execute with invalid directory");
 
@@ -418,14 +449,13 @@ async fn network_error_recovery() {
         let _ = std::fs::set_permissions(&no_perm_dir, perms);
     }
 
-    let output_perm = Command::new(msaada_bin)
-        .arg("--port")
-        .arg("3507")
-        .arg("--dir")
-        .arg(&no_perm_dir)
-        .arg("--no-clipboard")
-        .output()
-        .expect("Failed to execute with permission issue");
+    // Root ignores directory permissions, so the server may start and keep
+    // running; the helper kills it after the timeout and reports None.
+    let no_perm_arg = no_perm_dir.to_string_lossy().to_string();
+    let result_perm = run_msaada_expecting_exit(
+        &["--port", "3507", "--dir", &no_perm_arg],
+        Duration::from_secs(3),
+    );
 
     // Restore permissions for cleanup
     #[cfg(unix)]
@@ -439,11 +469,16 @@ async fn network_error_recovery() {
     }
 
     // Check if permission error was detected (may not trigger on all systems)
-    let stderr_perm = String::from_utf8_lossy(&output_perm.stderr);
-    let has_perm_handling = stderr_perm.contains("permission")
-        || stderr_perm.contains("denied")
-        || stderr_perm.contains("access")
-        || !output_perm.status.success();
+    let has_perm_handling = match result_perm {
+        Some((success, stderr)) => {
+            !success
+                || stderr.contains("permission")
+                || stderr.contains("denied")
+                || stderr.contains("access")
+        }
+        // Root: permissions were ignored, server started and was killed
+        None => true,
+    };
 
     // We accept this test passing if the server handled the error gracefully
     // Permission behavior varies by OS, but we at least verify no crash/panic occurred

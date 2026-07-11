@@ -1,18 +1,19 @@
 # MSAADA - Rust Project Guidelines
 
-> "Msaada" is Swahili for "service/servant" - A powerful HTTP server for local development
+> "Msaada" is Swahili for "service/servant" - A slick, simple HTTP server for local development
 
 ## Build & Test Commands
 
 - Build: `cargo build`
 - Run: `cargo run -- --port <PORT> --dir <DIRECTORY>`
-- Run with HTTPS: `cargo run -- --port <PORT> --dir <DIRECTORY> --ssl-cert <CERT> --ssl-key <KEY>`
+- Run with HTTPS (zero setup): `cargo run -- --port <PORT> --dir <DIRECTORY> --ssl`
+- Run with HTTPS (own cert): `cargo run -- --port <PORT> --dir <DIRECTORY> --ssl-cert <CERT> --ssl-key <KEY>`
 - Run with config: `cargo run -- --port <PORT> --dir <DIRECTORY> --config serve.json`
 - Run SPA mode: `cargo run -- --port <PORT> --dir <DIRECTORY> --single`
 - Release build: `cargo build --release`
 - Package for distribution: `./package.sh`
-- Comprehensive testing: `./tests/run_comprehensive_tests.sh`
-- Test: `cargo test`
+- Test: `cargo test` (unit + integration)
+- Test single suite: `cargo test --test <SUITE>` (http_server, post_requests, https_ssl, config, advanced_features, network_ports, traversal_defense)
 - Test single test: `cargo test <TEST_NAME>`
 - Check only: `cargo check`
 - Format code: `cargo fmt`
@@ -29,21 +30,19 @@
   - CamelCase for types, traits, enums
   - SCREAMING_CASE for constants
 - **Documentation**: Document public APIs with /// comments
-- **Type Safety**: Use Rust's strong type system; avoid `as` casts when possible
-- **Logging**: Use the structured logger module with colored output
+- **Type Safety**: Use Rust's strong type system; avoid `as` casts when possible; encode invariants in types (see `TlsConfig`)
+- **Logging**: Use the structured logger module; the `log` crate facade routes through it
 
 ## Module Architecture
 
 ### Core Modules
 
-- **`main.rs`** - Application entry point, CLI parsing, server initialization
-- **`clipboard.rs`** - Clipboard integration for copying server URLs
-- **`config.rs`** - Configuration file parsing (serve.json, package.json, now.json)
-- **`logger.rs`** - Structured logging with colors and timestamps
-- **`network.rs`** - Port availability checking and network utilities
-- **`shutdown.rs`** - Graceful shutdown handling for SIGINT/SIGTERM
-- **`spa.rs`** - Single Page Application support utilities
-- **`tls.rs`** - SSL/TLS certificate loading and configuration
+- **`main.rs`** - Application entry point, CLI parsing, routing, middleware, file serving
+- **`config.rs`** - Optional serve.json configuration parsing
+- **`logger.rs`** - Structured logging with colors and timestamps; single output sink (also registered as the `log` crate facade)
+- **`network.rs`** - Port availability checking, auto-switching, network IP detection
+- **`spa.rs`** - Single Page Application fallback utilities
+- **`tls.rs`** - PEM certificate loading and in-memory self-signed certificate generation
 
 ### Template Files
 
@@ -51,106 +50,91 @@
 - **`style_template.css`** - Template for generated CSS file
 - **`main_template.js`** - Template for generated JavaScript file
 
-## Complete Feature Set
+## Feature Set
 
 ### Core Features
+
 - HTTP/HTTPS server with Actix-web
-- Static file serving from specified directory
-- POST request handling with JSON echo response
-- Template file initialization (--init flag)
-- Self-test endpoint for POST validation
+- Static file serving with path-traversal and dotfile protection
+- Clean URLs (`/about` -> `about.html`) via serve.json
+- SPA mode (`--single` or `renderSingle`)
+- Opt-in POST echo endpoint (`--echo-post`) with JSON/form/multipart/text/binary support and a size cap (`--max-post-size`, default 4 MiB)
+- Template file initialization (`--init`)
 
-### Advanced Features
+### HTTPS
 
-#### SSL/TLS Support
-- PEM format certificates (separate cert and key files)
-- PKCS12/PFX format certificates (combined file)
-- Passphrase support for encrypted certificates
-- Automatic format detection based on file extension
+- `--ssl`: self-signed ECDSA P-256 certificate for localhost/127.0.0.1/::1, generated in memory at startup (rcgen); nothing written to disk
+- `--ssl-cert` + `--ssl-key`: PEM certificate chain and private key from files
+- The two are mutually exclusive; `TlsConfig` is an enum so invalid combinations don't typecheck
 
-#### Configuration System
-- JSON configuration file support
-- Multiple config file formats: serve.json, now.json, package.json
-- Configuration precedence rules
-- Schema validation with helpful error messages
-- Custom config path via --config flag
+### Networking & Middleware
 
-#### Logging & Monitoring
-- Colored terminal output with log levels (INFO, WARN, ERROR)
-- Timestamp formatting for all messages
-- Request/response logging with timing
-- Configurable via --no-request-logging flag
+- CORS support (`--cors`)
+- Gzip compression by default (`--no-compression` to disable)
+- Port availability checking with automatic port switching (`--no-port-switching` to force)
+- Network interface detection: the LAN URL is printed for testing from other devices
+- ETag or Last-Modified caching headers (`--no-etag`)
+- Symlink following (`--symlinks`)
 
-#### Network Features
-- CORS support with configurable headers
-- Gzip compression (enabled by default)
-- Port availability checking
-- Automatic port switching when occupied
-- Network interface detection for external IP
+### Logging
 
-#### Web Development Features
-- Single Page Application (SPA) mode
-- ETag and Last-Modified caching headers
-- Symlinks support
-- Clean URLs and trailing slash handling
-- URL rewrites and redirects (via config)
+- One output sink: the colored logger in `logger.rs`, which also serves as the `log` crate facade (actix logs flow through it)
+- Request logging with status and timing (`--no-request-logging` to disable)
+- Timestamps on by default (`--no-timestamps` to disable)
 
-#### User Experience
-- Clipboard integration (auto-copy server URL)
-- Colored server startup messages
-- Graceful shutdown on signals
-- Smart error messages and hints
+### Shutdown
+
+- Actix-web's built-in SIGINT/SIGTERM handling: stop accepting, drain in-flight requests, `shutdown_timeout(5)` cap
 
 ## CLI Arguments Reference
 
 ### Required Arguments
-- `--port, -p <PORT>` - Port number to serve on
+
+- `--port, -p <PORT>` - Port number to serve on (1-65535)
 - `--dir, -d <DIRECTORY>` - Directory to serve files from
 
 ### Optional Arguments
 
 #### Basic Options
 - `--init` - Initialize basic web files (index.html, style.css, main.js)
-- `--test` - Enable self-test endpoint at /self-test
-- `--config <PATH>` - Specify custom path to configuration file
+- `--config <PATH>` - Path to a configuration file in serve.json format
 
 #### SSL/TLS Options
-- `--ssl-cert <PATH>` - Path to SSL/TLS certificate (PEM or PKCS12)
-- `--ssl-key <PATH>` - Path to private key (for PEM certificates)
-- `--ssl-pass <PATH>` - Path to passphrase file
+- `--ssl` - HTTPS with an auto-generated self-signed localhost certificate
+- `--ssl-cert <PATH>` - Path to SSL/TLS certificate (PEM)
+- `--ssl-key <PATH>` - Path to PEM private key (required with --ssl-cert)
 
 #### Web Features
 - `--cors` - Enable CORS headers
-- `--single` - SPA mode (rewrite not-found to index.html)
+- `--single` - SPA mode (serve index.html for not-found routes)
+- `--echo-post` - Enable the POST echo endpoint (default: POST returns 405)
+- `--max-post-size <BYTES>` - Maximum POST body size (default 4194304)
 - `--no-compression` - Disable gzip compression
 - `--symlinks` - Follow symbolic links
 - `--no-etag` - Use Last-Modified instead of ETag
 
 #### Development Options
 - `--no-request-logging` - Disable request logging
-- `--no-clipboard` - Don't copy URL to clipboard
+- `--no-timestamps` - Disable timestamps in log messages
 - `--no-port-switching` - Don't auto-switch ports
 
 ## Dependencies
 
 ### Web Framework
-- `actix-web` - Core web server framework
+- `actix-web` - Core web server framework (rustls 0.23 feature)
 - `actix-files` - Static file serving
-- `actix-multipart` - Multipart form handling
+- `actix-multipart` - Multipart form handling (POST echo)
 - `actix-cors` - CORS middleware
-- `awc` - Actix Web Client for self-testing
 
-### TLS/Security
-- `rustls` - TLS implementation
+### TLS
+- `rustls` - TLS implementation (ring provider)
 - `rustls-pemfile` - PEM file parsing
 - `tokio-rustls` - Async TLS
-- `p12` - PKCS12 certificate support
-- `actix-web-httpauth` - HTTP authentication
+- `rcgen` - Self-signed certificate generation for --ssl
 
 ### Configuration & Parsing
 - `clap` - Command-line argument parsing
 - `serde` & `serde_json` - JSON serialization
-- `jsonschema` - JSON schema validation
 - `mime` - MIME type handling
 - `urlencoding` - URL encoding/decoding
 
@@ -158,168 +142,52 @@
 - `tokio` - Async runtime
 - `futures-util` - Async utilities
 - `bytes` - Byte buffer utilities
-- `chrono` - Date and time handling
+- `chrono` - Log timestamps
 - `colored` - Terminal colors
-- `clipboard` - Clipboard access
+- `log` - Logging facade (routed through the custom logger)
 - `port_check` - Port availability checking
 - `local-ip-address` - Network interface detection
-- `flate2` - Compression support
-- `signal-hook` & `signal-hook-tokio` - Signal handling
-- `atty` - Terminal detection
 
-### Development
-- `env_logger` & `log` - Logging framework
-- `tempfile` - Temporary file handling (dev dependency)
+### Development (dev-dependencies)
+- `tempfile`, `reqwest`, `tokio-test`, `assert_matches`, `walkdir`, `port_scanner`
 
 ## Configuration File Format
 
-### serve.json Example
+Configuration is optional: a `serve.json` in the served directory, or any
+file passed via `--config` (parsed in serve.json format). Legacy formats
+(now.json, package.json "static") are not read.
 
 ```json
 {
   "public": "dist",
   "cleanUrls": true,
   "trailingSlash": false,
-  "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api/$1.html" },
-    { "source": "/user/:id", "destination": "/users/:id.html" },
-    { "source": "/images/*.(jpg|png|gif)", "destination": "/assets/$1.$2" }
-  ],
-  "headers": [
-    {
-      "source": "**/*.@(jpg|jpeg|gif|png)",
-      "headers": [
-        { "key": "Cache-Control", "value": "max-age=7200" }
-      ]
-    }
-  ],
-  "directoryListing": false,
-  "etag": true,
+  "renderSingle": false,
   "symlinks": false,
-  "compress": true
+  "etag": true
 }
 ```
 
-### URL Rewrites
-
-msaada supports powerful URL rewriting with multiple pattern styles, similar to Vercel's serve-handler:
-
-#### Static Rewrites
-```json
-{
-  "rewrites": [
-    { "source": "/about", "destination": "/about.html" }
-  ]
-}
-```
-
-#### Capture Group Substitution (Regex Style)
-Use `(.*)` in source and `$1`, `$2`, etc. in destination:
-```json
-{
-  "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api/$1.html" },
-    { "source": "/blog/(.*)/(.*)", "destination": "/posts/$1-$2.html" }
-  ]
-}
-```
-
-#### Named Parameters (path-to-regexp Style)
-Use `:paramName` syntax for cleaner, more readable routes:
-```json
-{
-  "rewrites": [
-    { "source": "/user/:id", "destination": "/users/:id.html" },
-    { "source": "/post/:year/:slug", "destination": "/content/:year-:slug.html" }
-  ]
-}
-```
-
-#### Optional Parameters
-Use `{/:param}` for optional segments:
-```json
-{
-  "rewrites": [
-    { "source": "/products{/:category}", "destination": "/shop/:category.html" }
-  ]
-}
-```
-Matches both `/products` and `/products/electronics`.
-
-#### Glob Patterns
-Use wildcards for flexible matching:
-```json
-{
-  "rewrites": [
-    { "source": "/img/*.jpg", "destination": "/images/$1.jpg.html" },
-    { "source": "/api/**/users", "destination": "/api/$1/users.html" },
-    { "source": "/files/?.txt", "destination": "/documents/$1.txt" }
-  ]
-}
-```
-
-- `*` - Matches any characters within a single path segment
-- `**` - Matches across multiple path segments
-- `?` - Matches exactly one character
-
-#### Brace Expansion
-Use `{option1,option2}` for alternative matches:
-```json
-{
-  "rewrites": [
-    { "source": "/images/*.(jpg|png|gif)", "destination": "/assets/$1.$2" }
-  ]
-}
-```
-
-#### Rewrite Precedence
-Rewrites are evaluated in order. The first matching rule wins:
-```json
-{
-  "rewrites": [
-    { "source": "/api/special", "destination": "/special.html" },
-    { "source": "/api/(.*)", "destination": "/api/$1.html" },
-    { "source": "**", "destination": "/index.html" }
-  ]
-}
-```
-
-#### Complete Example
-```json
-{
-  "rewrites": [
-    // Named parameters for user profiles
-    { "source": "/user/:username", "destination": "/users/:username.html" },
-
-    // Capture groups for API versioning
-    { "source": "/api/v(.*)/(.*)/(.*)", "destination": "/api/v$1/$2/$3.json" },
-
-    // Glob patterns for image routing
-    { "source": "/img/**/*.{jpg,png,gif}", "destination": "/assets/images/$1.$2" },
-
-    // Optional category parameter
-    { "source": "/shop{/:category}", "destination": "/products/:category.html" },
-
-    // Static rewrites for legacy URLs
-    { "source": "/old-path", "destination": "/new-path.html" }
-  ]
-}
-```
+Unknown fields are ignored, so serve.json files written for Vercel's serve
+keep parsing — their extra features (rewrites, redirects, headers, ...)
+simply don't apply here.
 
 ### Configuration Precedence
 
 1. Command-line arguments (highest priority)
 2. serve.json (if exists)
-3. now.json (if exists)
-4. package.json "static" field (if exists)
-5. Default values (lowest priority)
+3. Default values
 
 ## POST Request API
 
 ### Endpoint
-Any path accepts POST requests and returns data as JSON.
+
+With `--echo-post`, any path accepts POST requests and returns the posted
+data as JSON. Without the flag, POST returns 405 Method Not Allowed with
+an `Allow: GET, HEAD` header.
 
 ### Supported Content Types
+
 1. **JSON**: `application/json`
 2. **Form Data**: `application/x-www-form-urlencoded`
 3. **Multipart Form**: `multipart/form-data` (with file uploads)
@@ -338,15 +206,19 @@ Any path accepts POST requests and returns data as JSON.
   "files": [
     {
       "field_name": "upload",
-      "filename": "document.pdf"
+      "filename": "document.pdf",
+      "size": 12345
     }
   ]
 }
 ```
 
+Bodies larger than `--max-post-size` (default 4 MiB) get `413 Payload Too Large`.
+
 ## Testing
 
 ### Unit Tests
+
 Each module includes unit tests. Run with:
 ```bash
 cargo test                 # All tests
@@ -355,20 +227,22 @@ cargo test -- --nocapture  # With output
 ```
 
 ### Integration Tests
+
+Integration suites live in `tests/` and spawn real server processes:
+
 ```bash
-./tests/run_comprehensive_tests.sh           # Full test suite (600+ tests)
-./tests/run_comprehensive_tests.sh --quick   # Quick test mode
-./tests/run_comprehensive_tests.sh http post # Selective testing
+cargo test --test http_server        # Static serving, caching, hidden files
+cargo test --test post_requests      # POST echo (JSON/form/multipart/text/binary)
+cargo test --test https_ssl          # PEM certs, --ssl self-signed, TLS errors
+cargo test --test config             # serve.json handling
+cargo test --test advanced_features  # CORS, compression, SPA mode
+cargo test --test network_ports      # Port switching, concurrency, IPv6
+cargo test --test traversal_defense  # Path traversal protection (raw TCP)
 ```
 
-### Manual Testing
-```bash
-# Start with test endpoint
-cargo run -- --port 3000 --dir . --test
-
-# Visit in browser
-http://localhost:3000/self-test
-```
+Note: two network_ports sub-tests behave differently as root (privileged
+ports and unreadable directories don't fail) — the harness handles both
+outcomes.
 
 ## Troubleshooting
 
@@ -379,72 +253,38 @@ http://localhost:3000/self-test
    - Use `--no-port-switching` to force specific port
 
 2. **Certificate Errors**
-   - Verify certificate format (PEM vs PKCS12)
-   - Check file paths are correct
-   - Ensure private key matches certificate
+   - `--ssl-cert` expects PEM and requires `--ssl-key`
+   - For zero-setup local HTTPS use `--ssl`
+   - Browsers warn once on self-signed certificates; that's expected
 
 3. **Configuration Not Loading**
    - Check JSON syntax is valid
-   - Verify file is named correctly (serve.json)
-   - Use `--config` to specify custom path
+   - Verify file is named serve.json (or pass `--config <path>`)
 
 4. **SPA Routing Issues**
    - Enable `--single` flag for client-side routing
-   - Configure rewrites in serve.json if needed
 
-5. **CORS Errors**
+5. **POST Returns 405**
+   - The echo endpoint is opt-in: add `--echo-post`
+
+6. **CORS Errors**
    - Add `--cors` flag to enable CORS headers
-   - Configure specific origins in serve.json
 
 ## Architecture Details
 
 ### Request Flow
+
 1. Request received by Actix-web server
-2. Middleware processing (CORS, compression, headers)
-3. Route matching (POST handler or static files)
+2. Middleware processing (logging, headers, CORS, compression)
+3. Route matching (POST catch-all, then file handler / SPA fallback)
 4. Response generation with appropriate headers
-5. Logging and metrics collection
-
-### Module Responsibilities
-
-- **Core Server** (`main.rs`): Initialization, routing, middleware setup
-- **Configuration** (`config.rs`): File parsing, validation, precedence
-- **Logging** (`logger.rs`): Structured output, formatting, colors
-- **Network** (`network.rs`): Port management, IP detection
-- **TLS** (`tls.rs`): Certificate loading, format detection
-- **Shutdown** (`shutdown.rs`): Signal handling, cleanup
-- **SPA** (`spa.rs`): Route rewriting, fallback handling
-- **Clipboard** (`clipboard.rs`): Cross-platform clipboard access
 
 ### Error Handling Strategy
 
-- Use custom error types for each module
+- Custom error types per module (`TlsError`, `ConfigError`)
 - Propagate errors with `?` operator
-- Provide helpful error messages to users
-- Log errors with appropriate severity levels
-- Graceful fallbacks where possible
-
-## Future Development
-
-### Planned Features
-- Directory listing UI with customizable templates
-- WebSocket support for live reload
-- Request/response middleware plugins
-- Authentication and authorization options
-- Metrics and monitoring endpoints
-- HTTP/2 and HTTP/3 support
-
-### Performance Optimizations
-- Caching layer for frequently accessed files
-- Connection pooling for keep-alive
-- Optimized static file serving
-- Memory-mapped file support
-
-### Security Enhancements
-- Rate limiting middleware
-- Security headers by default
-- CSP (Content Security Policy) support
-- Request validation and sanitization
+- Helpful error messages to users; exit early on startup misconfiguration
+- Traversal and dotfile access rejected with 403
 
 ## Contributing Guidelines
 
@@ -460,53 +300,13 @@ http://localhost:3000/self-test
    - Include tests and documentation
    - Ensure CI passes
 
-3. **Testing Requirements**
-   - Unit tests for new modules
-   - Integration tests for features
-   - Manual testing checklist
-   - Performance benchmarks for critical paths
-
 ## Continuous Integration
 
-The project uses GitHub Actions for automated testing and deployment:
+The project uses GitHub Actions:
 
-### Workflows
-
-1. **CI Pipeline** (`.github/workflows/ci.yaml`)
-   - Runs on: push to main/develop, PRs
-   - Tests on: Ubuntu, macOS, Windows
-   - Steps: Unit tests → Build → Integration tests → Lint/Security
-   - 600+ integration tests across all features
-
-2. **Quick Tests** (`.github/workflows/test.yaml`)
-   - Runs on: PRs with code changes
-   - Ubuntu-only for fast feedback
-   - Includes PR comment with test results
-   - Quick mode integration testing
-
-3. **Release Pipeline** (`.github/workflows/release.yaml`)
-   - Runs on: GitHub releases
-   - Test gate: Full test suite must pass
-   - Multi-platform binary builds
-   - Automated release artifact creation
-
-### Test Coverage
-
-The comprehensive test suite covers:
-- HTTP server functionality (static files, routing)
-- HTTPS/SSL integration (PEM, PKCS12 certificates)
-- Configuration system (JSON parsing, precedence)
-- POST request handling (JSON, form, multipart, binary)
-- Advanced features (CORS, compression, SPA mode)
-- Network management (port switching, IPv6)
-
-### CI/CD Best Practices
-
-- **Quality Gates**: Tests must pass before merge/release
-- **Multi-Platform**: Ensures compatibility across OS
-- **Fast Feedback**: Quick tests for PRs, full suite for releases
-- **Artifact Collection**: Test logs preserved for debugging
-- **Security Scanning**: Automated dependency audits
+1. **CI Pipeline** (`.github/workflows/ci.yaml`) - push to main/develop, PRs; Ubuntu/macOS/Windows; `cargo test --all-targets` plus lint/audit
+2. **Quick Tests** (`.github/workflows/test.yaml`) - PRs with code changes, Ubuntu-only fast feedback
+3. **Release Pipeline** (`.github/workflows/release.yaml`) - releases; test gate, multi-platform binary builds
 
 ## License
 

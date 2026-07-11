@@ -42,18 +42,17 @@ Tests core HTTP server functionality:
 - Error handling (404, 403, etc.)
 - Directory indexing and special files
 
-#### https_ssl.rs (4 tests)
+#### https_ssl.rs
 Tests HTTPS/SSL integration:
 - PEM certificate support (separate cert/key files)
-- PKCS12 certificate support (combined .p12/.pfx files)
+- --ssl auto-generated self-signed certificates
 - Certificate validation and error handling
 - Security features and SSL handshakes
 
-#### config.rs (6 tests)
+#### config.rs
 Tests configuration file system:
-- serve.json, now.json, package.json precedence
+- serve.json handling (legacy now.json/package.json are ignored)
 - Custom configuration paths
-- JSON schema validation
 - Configuration error handling
 
 #### post_requests.rs (6 tests)
@@ -64,15 +63,14 @@ Enhanced POST request testing:
 - Plain text and binary data handling
 - Response format consistency
 
-#### advanced_features.rs (8 tests)
+#### advanced_features.rs
 Advanced web server features:
 - CORS functionality and headers
 - Gzip compression (enabled/disabled)
 - SPA mode (Single Page Application routing)
 - Caching headers (ETag, Last-Modified)
 - Symlinks support
-- Directory listing
-- Configuration-based URL rewrites and headers
+- Configuration-based clean URLs
 - Graceful shutdown handling
 
 #### network_ports.rs (7 tests)

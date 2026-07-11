@@ -156,64 +156,12 @@ impl FileSystemHelper {
             if let Some(etag) = opts.etag {
                 config["etag"] = serde_json::Value::Bool(etag);
             }
-            if let Some(directory_listing) = opts.directory_listing {
-                config["directoryListing"] = serde_json::Value::Bool(directory_listing);
-            }
             if let Some(symlinks) = opts.symlinks {
                 config["symlinks"] = serde_json::Value::Bool(symlinks);
-            }
-            if !opts.rewrites.is_empty() {
-                config["rewrites"] = serde_json::Value::Array(opts.rewrites);
-            }
-            if !opts.redirects.is_empty() {
-                config["redirects"] = serde_json::Value::Array(opts.redirects);
-            }
-            if !opts.headers.is_empty() {
-                config["headers"] = serde_json::Value::Array(opts.headers);
             }
         }
 
         Self::create_json_file(dir, "serve.json", &config)
-    }
-
-    /// Create a now.json configuration file (legacy format)
-    pub fn create_now_json(
-        dir: &Path,
-        public_dir: &str,
-        options: Option<NowJsonOptions>,
-    ) -> Result<PathBuf, Box<dyn std::error::Error>> {
-        let mut static_config = serde_json::json!({
-            "public": public_dir
-        });
-
-        if let Some(opts) = options {
-            if let Some(clean_urls) = opts.clean_urls {
-                static_config["cleanUrls"] = serde_json::Value::Bool(clean_urls);
-            }
-            if let Some(trailing_slash) = opts.trailing_slash {
-                static_config["trailingSlash"] = serde_json::Value::Bool(trailing_slash);
-            }
-            if let Some(render_single) = opts.render_single {
-                static_config["renderSingle"] = serde_json::Value::Bool(render_single);
-            }
-            if let Some(etag) = opts.etag {
-                static_config["etag"] = serde_json::Value::Bool(etag);
-            }
-            if let Some(directory_listing) = opts.directory_listing {
-                static_config["directoryListing"] = serde_json::Value::Bool(directory_listing);
-            }
-            if let Some(symlinks) = opts.symlinks {
-                static_config["symlinks"] = serde_json::Value::Bool(symlinks);
-            }
-        }
-
-        let config = serde_json::json!({
-            "now": {
-                "static": static_config
-            }
-        });
-
-        Self::create_json_file(dir, "now.json", &config)
     }
 
     /// Create advanced features test files
@@ -272,10 +220,6 @@ impl FileSystemHelper {
         let config = json!({
             "cleanUrls": true,
             "trailingSlash": false,
-            "rewrites": [
-                { "source": "/api/(.*)", "destination": "/api.html" },
-                { "source": "/old-path", "destination": "/new-path" }
-            ],
             "headers": [
                 {
                     "source": "**/*.css",
@@ -392,51 +336,6 @@ impl FileSystemHelper {
             sample_png,
             large_file,
         })
-    }
-
-    /// Create a package.json configuration file with static section
-    pub fn create_package_json(
-        dir: &Path,
-        public_dir: &str,
-        options: Option<PackageJsonOptions>,
-    ) -> Result<PathBuf, Box<dyn std::error::Error>> {
-        let mut static_config = serde_json::json!({
-            "public": public_dir
-        });
-
-        let (name, version) = if let Some(ref opts) = options {
-            if let Some(clean_urls) = opts.clean_urls {
-                static_config["cleanUrls"] = serde_json::Value::Bool(clean_urls);
-            }
-            if let Some(render_single) = opts.render_single {
-                static_config["renderSingle"] = serde_json::Value::Bool(render_single);
-            }
-            if let Some(etag) = opts.etag {
-                static_config["etag"] = serde_json::Value::Bool(etag);
-            }
-            (
-                opts.name.as_deref().unwrap_or("test-app"),
-                opts.version.as_deref().unwrap_or("1.0.0"),
-            )
-        } else {
-            ("test-app", "1.0.0")
-        };
-
-        let config = serde_json::json!({
-            "name": name,
-            "version": version,
-            "description": "Test application",
-            "main": "index.js",
-            "scripts": {
-                "start": "node index.js"
-            },
-            "static": static_config,
-            "dependencies": {
-                "express": "^4.18.0"
-            }
-        });
-
-        Self::create_json_file(dir, "package.json", &config)
     }
 
     /// Create a multi-directory configuration test environment
@@ -582,32 +481,7 @@ pub struct ServeJsonOptions {
     pub clean_urls: Option<bool>,
     pub trailing_slash: Option<bool>,
     pub etag: Option<bool>,
-    pub directory_listing: Option<bool>,
     pub symlinks: Option<bool>,
-    pub rewrites: Vec<serde_json::Value>,
-    pub redirects: Vec<serde_json::Value>,
-    pub headers: Vec<serde_json::Value>,
-}
-
-/// Configuration options for now.json
-#[derive(Debug, Clone, Default)]
-pub struct NowJsonOptions {
-    pub clean_urls: Option<bool>,
-    pub trailing_slash: Option<bool>,
-    pub render_single: Option<bool>,
-    pub etag: Option<bool>,
-    pub directory_listing: Option<bool>,
-    pub symlinks: Option<bool>,
-}
-
-/// Configuration options for package.json
-#[derive(Debug, Clone, Default)]
-pub struct PackageJsonOptions {
-    pub name: Option<String>,
-    pub version: Option<String>,
-    pub clean_urls: Option<bool>,
-    pub render_single: Option<bool>,
-    pub etag: Option<bool>,
 }
 
 /// Test environment with multiple directories for configuration testing

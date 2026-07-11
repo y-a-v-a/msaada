@@ -1,9 +1,6 @@
-mod clipboard;
 mod config;
 mod logger;
 mod network;
-mod rewrite;
-mod shutdown;
 mod spa;
 mod tls;
 
@@ -11,7 +8,6 @@ use actix_cors::Cors;
 use actix_multipart::Multipart;
 use actix_web::{
     dev::{Service, ServiceRequest, ServiceResponse, Transform},
-    get,
     middleware::{Compress, DefaultHeaders},
     post, web, App, Error, HttpRequest, HttpResponse, HttpServer, Responder,
 };
@@ -25,8 +21,6 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::process::exit;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use std::time::Instant;
 
 // Custom HTTP request logging middleware
@@ -144,7 +138,7 @@ async fn handle_post(
 ) -> Result<impl Responder, Error> {
     let path_str = path.into_inner();
     let limit = size_limit.0;
-    log::info!("Received POST request to path: {}", path_str);
+    log::debug!("Received POST request to path: {}", path_str);
 
     // Extract content type
     let content_type = headers
@@ -358,83 +352,13 @@ async fn handle_post(
     Ok(HttpResponse::Ok().json(response_data))
 }
 
-/// Static flag to track if self-test has been run
-static SELF_TEST_RUN: AtomicBool = AtomicBool::new(false);
-
-#[derive(Clone)]
-struct SelfTestConfig {
-    base_url: String,
-}
-
-/// Handler for checking if POST handler is working via self-test
-#[get("/self-test")]
-async fn self_test_endpoint(config: web::Data<SelfTestConfig>) -> impl Responder {
-    // Check if test has been run before
-    if SELF_TEST_RUN.load(Ordering::SeqCst) {
-        return HttpResponse::Ok().json(json!({
-            "status": "Test already run",
-            "success": true,
-            "note": "Server restart required to run test again"
-        }));
-    }
-
-    // Mark test as run
-    SELF_TEST_RUN.store(true, Ordering::SeqCst);
-
-    // Test JSON POST
-    let client = awc::Client::new();
-    let base_url = &config.base_url;
-    let json_test = client
-        .post(format!("{}/test-json", base_url))
-        .insert_header(("Content-Type", "application/json"))
-        .send_json(&json!({"test": "value", "number": 42}))
-        .await;
-
-    // Test form POST
-    let form_test = client
-        .post(format!("{}/test-form", base_url))
-        .insert_header(("Content-Type", "application/x-www-form-urlencoded"))
-        .send_body("name=test&value=123")
-        .await;
-
-    // Check results
-    let json_success = match json_test {
-        Ok(mut res) => {
-            if res.status().is_success() {
-                match res.json::<Value>().await {
-                    Ok(body) => body.get("json_data").is_some(),
-                    Err(_) => false,
-                }
-            } else {
-                false
-            }
-        }
-        Err(_) => false,
-    };
-
-    let form_success = match form_test {
-        Ok(mut res) => {
-            if res.status().is_success() {
-                match res.json::<Value>().await {
-                    Ok(body) => body.get("form_data").is_some(),
-                    Err(_) => false,
-                }
-            } else {
-                false
-            }
-        }
-        Err(_) => false,
-    };
-
-    // Return test results
-    HttpResponse::Ok().json(json!({
-        "status": "Self-test complete",
-        "success": json_success && form_success,
-        "tests": {
-            "json_post": json_success,
-            "form_post": form_success
-        }
-    }))
+/// Default response for POST requests when the echo endpoint is not enabled.
+async fn post_method_not_allowed() -> HttpResponse {
+    HttpResponse::MethodNotAllowed()
+        .insert_header((actix_web::http::header::ALLOW, "GET, HEAD"))
+        .json(json!({
+            "error": "POST requests are disabled. Start msaada with --echo-post to enable the POST echo endpoint."
+        }))
 }
 
 // Define package constants
@@ -443,18 +367,15 @@ const PKG_VERSION: &str = env!("CARGO_PKG_VERSION");
 const PKG_AUTHORS: &str = env!("CARGO_PKG_AUTHORS");
 const SERVER_SIGNATURE: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"));
 
-/// Custom file handler that supports URL rewrites and clean URLs
-/// This replaces the standard Files service to enable proper rewrite support
+/// Custom file handler with clean-URL support
 ///
 /// File precedence order:
-/// 1. Try to serve the requested file directly (actual files take precedence)
-/// 2. If file not found, apply rewrite rules and try the rewritten path
-/// 3. Try clean URLs (add .html extension) if enabled
-/// 4. Finally, try index.html in the directory
-async fn serve_file_with_rewrites(
+/// 1. Try to serve the requested file directly
+/// 2. Try clean URLs (add .html extension) if enabled
+/// 3. Finally, try index.html in the directory
+async fn serve_file(
     req: HttpRequest,
     serve_dir: PathBuf,
-    rewrites: Option<Arc<[rewrite::CompiledRewrite]>>,
     clean_urls: bool,
     use_etag: bool,
     symlinks_enabled: bool,
@@ -589,35 +510,7 @@ async fn serve_file_with_rewrites(
         }
     };
 
-    // Step 1: Try to serve the original path directly (files take precedence over rewrites)
-    match try_serve_path(&original_path) {
-        Ok(file) => return Ok(file),
-        Err(err) => {
-            // If it's a permission error, return immediately
-            if err.as_response_error().status_code() == actix_web::http::StatusCode::FORBIDDEN {
-                return Err(err);
-            }
-            // Otherwise, continue to try rewrites
-        }
-    }
-
-    // Step 2: If original path not found, try applying rewrites
-    if let Some(ref rewrite_rules) = rewrites {
-        if let Some(rewritten_path) = rewrite::match_rewrite(&original_path, rewrite_rules.as_ref())
-        {
-            log::debug!("Rewrite matched: {} -> {}", original_path, rewritten_path);
-            match try_serve_path(&rewritten_path) {
-                Ok(file) => return Ok(file),
-                Err(err) => {
-                    // Return the error from the rewritten path
-                    return Err(err);
-                }
-            }
-        }
-    }
-
-    // Step 3: No file found and no rewrites matched, return 404
-    Err(actix_web::error::ErrorNotFound("File not found"))
+    try_serve_path(&original_path)
 }
 
 fn normalize_request_path(path: &str) -> Option<PathBuf> {
@@ -662,9 +555,6 @@ async fn main() -> std::io::Result<()> {
     const CSS_TEMPLATE: &str = include_str!("style_template.css");
     const JS_TEMPLATE: &str = include_str!("main_template.js");
 
-    let key = "RUST_LOG";
-    env::set_var(key, "msaada=info");
-
     let matches = Command::new("Msaada")
         .version(env!("CARGO_PKG_VERSION"))
         .author("Vincent Bruijn <vebruijn@gmail.com>")
@@ -693,18 +583,11 @@ async fn main() -> std::io::Result<()> {
                 .help("Create starter web files (index.html, style.css, main.js) in the directory"),
         )
         .arg(
-            Arg::new("test")
-                .long("test")
-                .required(false)
-                .action(clap::ArgAction::SetTrue)
-                .help("Enable self-test endpoint at /self-test for POST request testing"),
-        )
-        .arg(
             Arg::new("config")
                 .short('c')
                 .long("config")
                 .value_name("FILE")
-                .help("Path to configuration file (serve.json, now.json, or package.json)"),
+                .help("Path to a configuration file in serve.json format"),
         )
         .arg(
             Arg::new("no-request-logging")
@@ -742,29 +625,22 @@ async fn main() -> std::io::Result<()> {
                 .help("Enable Single Page Application mode - serve index.html for all routes"),
         )
         .arg(
+            Arg::new("ssl")
+                .long("ssl")
+                .action(clap::ArgAction::SetTrue)
+                .help("Serve over HTTPS with an auto-generated self-signed certificate for localhost"),
+        )
+        .arg(
             Arg::new("ssl-cert")
                 .long("ssl-cert")
                 .value_name("FILE")
-                .help("Path to SSL/TLS certificate file (PEM or PKCS12/PFX format)"),
+                .help("Path to SSL/TLS certificate file (PEM format)"),
         )
         .arg(
             Arg::new("ssl-key")
                 .long("ssl-key")
                 .value_name("FILE")
-                .help("Path to private key file (required for PEM certificates)"),
-        )
-        .arg(
-            Arg::new("ssl-pass")
-                .long("ssl-pass")
-                .value_name("FILE")
-                .help("Path to file containing certificate passphrase"),
-        )
-        .arg(
-            Arg::new("no-clipboard")
-                .short('n')
-                .long("no-clipboard")
-                .action(clap::ArgAction::SetTrue)
-                .help("Don't automatically copy server URL to clipboard"),
+                .help("Path to PEM private key file (required with --ssl-cert)"),
         )
         .arg(
             Arg::new("no-port-switching")
@@ -784,6 +660,12 @@ async fn main() -> std::io::Result<()> {
                 .long("no-etag")
                 .action(clap::ArgAction::SetTrue)
                 .help("Use Last-Modified header instead of ETag for HTTP caching"),
+        )
+        .arg(
+            Arg::new("echo-post")
+                .long("echo-post")
+                .action(clap::ArgAction::SetTrue)
+                .help("Enable the POST echo endpoint (any POST request is echoed back as JSON); without it POST returns 405"),
         )
         .arg(
             Arg::new("max-post-size")
@@ -834,13 +716,13 @@ async fn main() -> std::io::Result<()> {
     let cors_enabled = matches.get_flag("cors");
     let compression_disabled = matches.get_flag("no-compression");
     let single_page_app = matches.get_flag("single");
+    let ssl_self_signed = matches.get_flag("ssl");
     let ssl_cert = matches.get_one::<String>("ssl-cert").map(|s| s.as_str());
     let ssl_key = matches.get_one::<String>("ssl-key").map(|s| s.as_str());
-    let ssl_pass = matches.get_one::<String>("ssl-pass").map(|s| s.as_str());
-    let clipboard_disabled = matches.get_flag("no-clipboard");
     let port_switching_disabled = matches.get_flag("no-port-switching");
     let symlinks_enabled = matches.get_flag("symlinks");
     let etag_disabled = matches.get_flag("no-etag");
+    let echo_post_enabled = matches.get_flag("echo-post");
     let max_post_size = matches
         .get_one::<usize>("max-post-size")
         .copied()
@@ -882,17 +764,20 @@ async fn main() -> std::io::Result<()> {
         }
     };
 
-    // Setup clipboard manager
-    let clipboard_manager = clipboard::ClipboardManager::new(!clipboard_disabled);
-
     // Validate and configure TLS if SSL arguments are provided
-    let tls_config = match tls::validate_ssl_args(ssl_cert, ssl_key, ssl_pass) {
+    let tls_config = match tls::validate_ssl_args(ssl_self_signed, ssl_cert, ssl_key) {
         Ok(config) => config,
         Err(e) => {
             app_logger.error(&format!("SSL configuration error: {}", e));
             exit(1);
         }
     };
+
+    if ssl_self_signed {
+        app_logger.info(
+            "HTTPS with a self-signed certificate for localhost (browsers will show a warning)",
+        );
+    }
 
     // Resolve the port - check availability and auto-switch if needed
     let allow_port_switching = !port_switching_disabled;
@@ -921,9 +806,6 @@ async fn main() -> std::io::Result<()> {
 
     // Check if --init flag was provided
     let init_flag = matches.get_flag("init");
-
-    // Check if --test flag was provided
-    let test_flag = matches.get_flag("test");
 
     if init_flag {
         // Initialize the files without prompting if --init flag was used
@@ -967,9 +849,6 @@ async fn main() -> std::io::Result<()> {
         }
     }
 
-    // Initialize logging
-    env_logger::init_from_env(env_logger::Env::new().default_filter_or("info"));
-
     // Create server addresses for display
     let uses_https = tls_config.is_some();
     let server_addresses = network::NetworkUtils::create_server_addresses(
@@ -986,35 +865,10 @@ async fn main() -> std::io::Result<()> {
         server_addresses.network.as_deref(),
     );
 
-    // Copy URL to clipboard if enabled
-    let protocol = if uses_https { "https" } else { "http" };
-
-    if !clipboard_disabled {
-        let server_url = format!("{}://localhost:{}", protocol, actual_port);
-        if let Err(e) = clipboard_manager.copy_server_url(&server_url) {
-            app_logger.warn(&format!("Could not copy to clipboard: {}", e));
-        }
-    }
-
     if let Some(prev_port) = server_addresses.previous_port {
         app_logger.warn(&format!(
             "Port {} was already in use, switched to port {}",
             prev_port, actual_port
-        ));
-    }
-
-    let self_test_data = if test_flag {
-        Some(web::Data::new(SelfTestConfig {
-            base_url: format!("{}://localhost:{}", protocol, actual_port),
-        }))
-    } else {
-        None
-    };
-
-    if test_flag {
-        app_logger.info(&format!(
-            "Self-test endpoint enabled at {}://localhost:{}/self-test",
-            protocol, actual_port
         ));
     }
 
@@ -1025,19 +879,13 @@ async fn main() -> std::io::Result<()> {
         app_logger.info("Compression: disabled (--no-compression flag)");
     }
 
-    // Set up graceful shutdown handling
-    // Create shutdown manager for future advanced shutdown handling
-    let mut _shutdown_manager = shutdown::ShutdownManager::new();
-
-    // For now, continue using basic signal handling as integrating full ShutdownManager
-    // requires server handle management which is more complex
-    if let Err(e) = shutdown::setup_basic_signal_handling().await {
-        app_logger.error(&format!("Failed to setup signal handling: {}", e));
+    if echo_post_enabled {
+        app_logger.info("POST echo endpoint: enabled (--echo-post)");
     }
 
     // Load TLS configuration if provided
     let rustls_config = if let Some(ref tls_cfg) = tls_config {
-        match tls_cfg.load_server_config().await {
+        match tls_cfg.load_server_config() {
             Ok(config) => Some(config),
             Err(e) => {
                 app_logger.error(&format!("Failed to load TLS configuration: {}", e));
@@ -1048,28 +896,9 @@ async fn main() -> std::io::Result<()> {
         None
     };
 
-    // Compile rewrites with regex patterns
-    let compiled_rewrites: Option<Arc<[rewrite::CompiledRewrite]>> =
-        if !configuration.rewrites.is_empty() {
-            match rewrite::compile_rewrites(&configuration.rewrites) {
-                Ok(compiled) => {
-                    log::info!("Loaded {} URL rewrites from configuration", compiled.len());
-                    Some(Arc::from(compiled))
-                }
-                Err(e) => {
-                    app_logger.error(&format!("Failed to compile rewrite patterns: {}", e));
-                    exit(1);
-                }
-            }
-        } else {
-            None
-        };
-
     let server = HttpServer::new({
         // Clone values that need to be moved into the closure
         let effective_serve_dir = effective_serve_dir.clone();
-        let rewrites = compiled_rewrites.clone();
-        let self_test_data = self_test_data.clone();
 
         move || {
             // Create custom headers middleware
@@ -1093,34 +922,25 @@ async fn main() -> std::io::Result<()> {
                 .wrap(actix_web::middleware::Condition::new(
                     effective_compression_enabled,
                     Compress::default(),
-                ))
-                // Register the POST handler FIRST with highest priority
-                .service(handle_post);
+                ));
 
-            // Register self-test endpoint if --test flag is provided
-            if let Some(ref data) = self_test_data {
-                app = app.app_data(data.clone());
-                app = app.service(self_test_endpoint);
-            }
+            // The POST catch-all is registered first so it takes priority over
+            // the file handler. It only echoes when --echo-post is given.
+            app = if echo_post_enabled {
+                app.service(handle_post)
+            } else {
+                app.route("/{path:.*}", web::post().to(post_method_not_allowed))
+            };
 
-            // Register custom file handler with rewrite and clean URLs support
-            // This replaces the standard Files service to enable proper URL rewriting
+            // Register custom file handler with clean URLs support
             let file_handler = {
                 let serve_dir = effective_serve_dir.clone();
-                let rewrites_clone = rewrites.clone();
                 let clean_urls = effective_clean_urls;
                 let use_etag = effective_etag_enabled;
                 let symlinks = effective_symlinks_enabled;
 
                 move |req: HttpRequest| {
-                    serve_file_with_rewrites(
-                        req,
-                        serve_dir.clone(),
-                        rewrites_clone.clone(),
-                        clean_urls,
-                        use_etag,
-                        symlinks,
-                    )
+                    serve_file(req, serve_dir.clone(), clean_urls, use_etag, symlinks)
                 }
             };
 
@@ -1174,6 +994,10 @@ async fn main() -> std::io::Result<()> {
         }
     });
 
+    // Actix handles SIGINT/SIGTERM itself: it stops accepting connections and
+    // waits for in-flight requests, capped by this timeout (seconds).
+    let server = server.shutdown_timeout(5);
+
     // Bind server with or without TLS
     let server = if let Some(rustls_config) = rustls_config {
         server.bind_rustls_0_23(("0.0.0.0", actual_port), rustls_config)?
@@ -1182,5 +1006,7 @@ async fn main() -> std::io::Result<()> {
     };
 
     // Start the server
-    server.run().await
+    let result = server.run().await;
+    app_logger.info("Server stopped. Bye!");
+    result
 }

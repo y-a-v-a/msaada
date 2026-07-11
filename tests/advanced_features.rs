@@ -407,9 +407,9 @@ async fn advanced_config_features() {
         .build()
         .expect("Failed to create HTTP client");
 
-    // Sub-test 1: URL rewrite working
+    // Sub-test 1: cleanUrls from config serves api.html for /api
     let response = client
-        .get(server.url_for("/api/test"))
+        .get(server.url_for("/api"))
         .send()
         .await
         .expect("GET request failed");
@@ -421,12 +421,12 @@ async fn advanced_config_features() {
         .expect("Failed to get response text");
     assert!(
         content.contains("API Response"),
-        "URL rewrite should work (api/* -> api.html)"
+        "cleanUrls should serve /api from api.html"
     );
 
-    // Sub-test 2: URL redirect working
+    // Sub-test 2: cleanUrls serves new-path.html for /new-path
     let response = client
-        .get(server.url_for("/old-path"))
+        .get(server.url_for("/new-path"))
         .send()
         .await
         .expect("GET request failed");
@@ -438,7 +438,7 @@ async fn advanced_config_features() {
         .expect("Failed to get response text");
     assert!(
         content.contains("Redirected Content"),
-        "URL redirect should work (old-path -> new-path)"
+        "cleanUrls should serve /new-path from new-path.html"
     );
 }
 

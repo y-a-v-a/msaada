@@ -8,7 +8,7 @@
 mod common;
 
 use common::assertions::ResponseAssertions;
-use common::filesystem::{NowJsonOptions, PackageJsonOptions, ServeJsonOptions};
+use common::filesystem::ServeJsonOptions;
 use common::prelude::*;
 use reqwest::StatusCode;
 use serde_json::json;
@@ -28,19 +28,7 @@ async fn serve_json_config() {
         clean_urls: Some(true),
         trailing_slash: Some(false),
         etag: Some(true),
-        directory_listing: Some(false),
         symlinks: Some(false),
-        rewrites: vec![
-            json!({"source": "/api/(.*)", "destination": "/api/index.html"}),
-            json!({"source": "/old", "destination": "/new.html"}),
-        ],
-        redirects: vec![json!({"source": "/redirect-test", "destination": "/", "type": 301})],
-        headers: vec![json!({
-            "source": "**/*.json",
-            "headers": [
-                {"key": "X-Config-Test", "value": "serve.json"}
-            ]
-        })],
     };
 
     FileSystemHelper::create_serve_json(&server_dir_path, "public", Some(serve_options))
@@ -65,29 +53,6 @@ async fn serve_json_config() {
         content
     );
 
-    // Test custom headers from config
-    let response = client
-        .get(&server.url_for("api/test.json"))
-        .await
-        .expect("GET request failed");
-    response.assert_status(StatusCode::OK);
-
-    let headers = response.headers();
-    let config_header = headers.get("x-config-test");
-    if let Some(header_value) = config_header {
-        let header_str = header_value
-            .to_str()
-            .expect("Header should be valid string");
-        assert!(
-            header_str.contains("serve.json"),
-            "serve.json custom headers should work, got header: {}",
-            header_str
-        );
-    } else {
-        // Note: Custom headers might not be implemented yet in msaada
-        println!("Custom headers not found - feature may not be implemented");
-    }
-
     // Test that JSON content is served from public directory
     let response = client
         .get(&server.url_for("api/test.json"))
@@ -109,134 +74,55 @@ async fn serve_json_config() {
     );
 }
 
-/// Test now.json configuration (legacy format)
-/// Migrated from test_now_json_config() in test_config_files.sh
+/// Legacy config formats (now.json, package.json "static") are no longer
+/// read: only serve.json participates.
 #[tokio::test]
-async fn now_json_config() {
+async fn legacy_config_files_are_ignored() {
     let persistent_dir = tempfile::tempdir().expect("Failed to create persistent server dir");
     let server_dir_path = persistent_dir.path().to_path_buf();
 
     let _config_env = FileSystemHelper::setup_config_test_environment(&server_dir_path)
         .expect("Failed to setup config test environment");
 
-    // Create now.json with legacy static configuration
-    let now_options = NowJsonOptions {
-        clean_urls: Some(false),
-        trailing_slash: Some(true),
-        render_single: Some(true),
-        etag: Some(false),
-        directory_listing: Some(true),
-        symlinks: Some(true),
-    };
-
-    FileSystemHelper::create_now_json(&server_dir_path, "dist", Some(now_options))
-        .expect("Failed to create now.json");
+    // Write legacy config files pointing at other directories
+    std::fs::write(
+        server_dir_path.join("now.json"),
+        serde_json::to_string_pretty(&json!({"now": {"static": {"public": "dist"}}})).unwrap(),
+    )
+    .expect("Failed to create now.json");
+    std::fs::write(
+        server_dir_path.join("package.json"),
+        serde_json::to_string_pretty(&json!({"static": {"public": "build"}})).unwrap(),
+    )
+    .expect("Failed to create package.json");
 
     let server = TestServer::new_with_options(Some(server_dir_path.clone()), None)
-        .await
-        .expect("Failed to restart server with config");
-    let client = TestClient::new();
-
-    // Test that dist directory is used
-    let response = client.get(server.url()).await.expect("GET request failed");
-    response.assert_status(StatusCode::OK);
-
-    let content = response
-        .text_for_assertions()
-        .await
-        .expect("Failed to get response text");
-    assert!(
-        content.contains("Dist Directory"),
-        "now.json public directory (dist) setting should work, got: {}",
-        content
-    );
-
-    // Test content from dist directory
-    let response = client
-        .get(&server.url_for("api/test.json"))
-        .await
-        .expect("GET request failed");
-    response.assert_status(StatusCode::OK);
-
-    let json_data: serde_json::Value = response
-        .json_for_assertions()
-        .await
-        .expect("Failed to parse JSON");
-    assert_eq!(
-        json_data["config"], "package.json",
-        "now.json directory content should be served correctly"
-    );
-    assert_eq!(
-        json_data["source"], "dist",
-        "Content should come from dist directory"
-    );
-}
-
-/// Test package.json configuration
-/// Migrated from test_package_json_config() in test_config_files.sh
-#[tokio::test]
-async fn package_json_config() {
-    let persistent_dir = tempfile::tempdir().expect("Failed to create persistent server dir");
-    let server_dir_path = persistent_dir.path().to_path_buf();
-
-    let _config_env = FileSystemHelper::setup_config_test_environment(&server_dir_path)
-        .expect("Failed to setup config test environment");
-
-    // Create package.json with static section
-    let package_options = PackageJsonOptions {
-        name: Some("test-app".to_string()),
-        version: Some("1.0.0".to_string()),
-        clean_urls: Some(true),
-        render_single: Some(false),
-        etag: Some(true),
-    };
-
-    FileSystemHelper::create_package_json(&server_dir_path, "build", Some(package_options))
-        .expect("Failed to create package.json");
-
-    let server = TestServer::new_with_options(Some(server_dir_path.clone()), None)
-        .await
-        .expect("Failed to restart server with config");
-    let client = TestClient::new();
-
-    // Test that build directory is used
-    let response = client.get(server.url()).await.expect("GET request failed");
-    response.assert_status(StatusCode::OK);
-
-    let content = response
-        .text_for_assertions()
-        .await
-        .expect("Failed to get response text");
-    assert!(
-        content.contains("Build Directory"),
-        "package.json public directory (build) setting should work, got: {}",
-        content
-    );
-}
-
-/// Test configuration file precedence
-/// Migrated from test_config_precedence() in test_config_files.sh
-#[tokio::test]
-async fn config_precedence() {
-    let persistent_dir = tempfile::tempdir().expect("Failed to create persistent server dir");
-    let server_dir_path = persistent_dir.path().to_path_buf();
-
-    let _config_env = FileSystemHelper::setup_config_test_environment(&server_dir_path)
-        .expect("Failed to setup config test environment");
-
-    FileSystemHelper::create_serve_json(&server_dir_path, "public", None)
-        .expect("Failed to create serve.json");
-    FileSystemHelper::create_now_json(&server_dir_path, "dist", None)
-        .expect("Failed to create now.json");
-    FileSystemHelper::create_package_json(&server_dir_path, "build", None)
-        .expect("Failed to create package.json");
-
-    let mut server = TestServer::new_with_options(Some(server_dir_path.clone()), None)
         .await
         .expect("Failed to start test server");
     let client = TestClient::new();
 
-    // Test that serve.json takes precedence
+    // Neither legacy file should redirect the served directory
+    let response = client.get(server.url()).await.expect("GET request failed");
+    response.assert_status(StatusCode::OK);
+
+    let content = response
+        .text_for_assertions()
+        .await
+        .expect("Failed to get response text");
+    assert!(
+        content.contains("Base Directory"),
+        "legacy config files should be ignored, got: {}",
+        content
+    );
+
+    // With a serve.json present, it applies
+    FileSystemHelper::create_serve_json(&server_dir_path, "public", None)
+        .expect("Failed to create serve.json");
+
+    let server = TestServer::new_with_options(Some(server_dir_path.clone()), None)
+        .await
+        .expect("Failed to restart server");
+
     let response = client.get(server.url()).await.expect("GET request failed");
     response.assert_status(StatusCode::OK);
 
@@ -246,56 +132,7 @@ async fn config_precedence() {
         .expect("Failed to get response text");
     assert!(
         content.contains("Public Directory"),
-        "serve.json should take precedence over other configs, got: {}",
-        content
-    );
-
-    // Remove serve.json and test now.json precedence
-    std::fs::remove_file(server.server_dir.join("serve.json"))
-        .expect("Failed to remove serve.json");
-
-    let server_dir = server_dir_path.clone();
-    server.stop().expect("Failed to stop server");
-    drop(server);
-    let mut server = TestServer::new_with_options(Some(server_dir), None)
-        .await
-        .expect("Failed to restart server");
-    let client = TestClient::new();
-
-    let response = client.get(server.url()).await.expect("GET request failed");
-    response.assert_status(StatusCode::OK);
-
-    let content = response
-        .text_for_assertions()
-        .await
-        .expect("Failed to get response text");
-    assert!(
-        content.contains("Dist Directory"),
-        "now.json should take precedence over package.json, got: {}",
-        content
-    );
-
-    // Remove now.json and test package.json fallback
-    std::fs::remove_file(server.server_dir.join("now.json")).expect("Failed to remove now.json");
-
-    let server_dir = server_dir_path.clone();
-    server.stop().expect("Failed to stop server");
-    drop(server);
-    let server = TestServer::new_with_options(Some(server_dir), None)
-        .await
-        .expect("Failed to restart server");
-    let client = TestClient::new();
-
-    let response = client.get(server.url()).await.expect("GET request failed");
-    response.assert_status(StatusCode::OK);
-
-    let content = response
-        .text_for_assertions()
-        .await
-        .expect("Failed to get response text");
-    assert!(
-        content.contains("Build Directory"),
-        "package.json should be used as final fallback, got: {}",
+        "serve.json should still apply, got: {}",
         content
     );
 }
