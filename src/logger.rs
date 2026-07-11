@@ -338,6 +338,11 @@ mod tests {
         logger.print_boxed("Unicode: 🚀 📦 ✅\nCafé résumé naïve\n测试内容");
     }
 
+    // NOTE: unit tests run in parallel in one process and GLOBAL_LOGGER is a
+    // process-wide OnceLock, so every test that touches the global logger
+    // must expect the same values: request_logging=true, timestamps=true
+    // (which equal the uninitialized DEFAULT_LOGGER, so ordering can't matter).
+
     #[test]
     fn test_global_logger_default() {
         let default_logger = get_logger();
@@ -347,7 +352,7 @@ mod tests {
 
     #[test]
     fn test_log_facade_routes_without_panic() {
-        init_logger(true, false);
+        init_logger(true, true);
         log::info!("facade info message");
         log::warn!("facade warn message");
         log::error!("facade error message");
